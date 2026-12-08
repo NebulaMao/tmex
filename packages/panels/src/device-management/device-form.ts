@@ -1,6 +1,11 @@
-// 设备表单纯逻辑：默认值、payload 构造与校验（local/ssh 四种 authMode）。
+// 设备表单纯逻辑：默认值、payload 构造与校验（local/ssh 四种 authMode 与跳板机/自定义代理）。
 
-import type { CreateDeviceRequest, Device, UpdateDeviceRequest } from '@tmex/shared';
+import type {
+  CreateDeviceRequest,
+  Device,
+  DeviceProxyMode,
+  UpdateDeviceRequest,
+} from '@tmex/shared';
 
 export type DeviceFormValues = {
   name: string;
@@ -15,6 +20,9 @@ export type DeviceFormValues = {
   password: string;
   privateKey: string;
   privateKeyPassphrase: string;
+  proxyMode: DeviceProxyMode;
+  jumpDeviceId: string;
+  proxyId: string;
 };
 
 function normalizeText(value: string): string | undefined {
@@ -39,6 +47,9 @@ export function createDefaultFormValues(device?: Device): DeviceFormValues {
       password: '',
       privateKey: '',
       privateKeyPassphrase: '',
+      proxyMode: 'none',
+      jumpDeviceId: '',
+      proxyId: '',
     };
   }
 
@@ -55,6 +66,35 @@ export function createDefaultFormValues(device?: Device): DeviceFormValues {
     password: '',
     privateKey: '',
     privateKeyPassphrase: '',
+    proxyMode: device.type === 'local' ? 'none' : (device.proxyMode ?? 'none'),
+    jumpDeviceId: device.type === 'local' ? '' : (device.jumpDeviceId ?? ''),
+    proxyId: device.type === 'local' ? '' : (device.proxyId ?? ''),
+  };
+}
+
+function buildProxyFields(values: DeviceFormValues): {
+  proxyMode: DeviceProxyMode;
+  jumpDeviceId: string | null;
+  proxyId: string | null;
+} {
+  if (values.proxyMode === 'jumpDevice') {
+    return {
+      proxyMode: 'jumpDevice',
+      jumpDeviceId: values.jumpDeviceId.trim() || null,
+      proxyId: null,
+    };
+  }
+  if (values.proxyMode === 'customProxy') {
+    return {
+      proxyMode: 'customProxy',
+      jumpDeviceId: null,
+      proxyId: values.proxyId.trim() || null,
+    };
+  }
+  return {
+    proxyMode: 'none',
+    jumpDeviceId: null,
+    proxyId: null,
   };
 }
 
@@ -66,6 +106,9 @@ export function buildCreatePayload(values: DeviceFormValues): CreateDeviceReques
       session: normalizeText(values.session) ?? 'tmex',
       defaultWorkingDir: normalizeText(values.defaultWorkingDir),
       authMode: 'auto',
+      proxyMode: 'none',
+      jumpDeviceId: null,
+      proxyId: null,
     };
   }
 
@@ -80,6 +123,7 @@ export function buildCreatePayload(values: DeviceFormValues): CreateDeviceReques
     session: normalizeText(values.session) ?? 'tmex',
     defaultWorkingDir: normalizeText(values.defaultWorkingDir),
     authMode: values.authMode,
+    ...buildProxyFields(values),
   };
 
   if (values.authMode === 'configRef') {
@@ -105,6 +149,9 @@ export function buildUpdatePayload(values: DeviceFormValues): UpdateDeviceReques
       session: normalizeText(values.session) ?? 'tmex',
       defaultWorkingDir: normalizeText(values.defaultWorkingDir) ?? '',
       authMode: 'auto',
+      proxyMode: 'none',
+      jumpDeviceId: null,
+      proxyId: null,
     };
   }
 
@@ -119,6 +166,7 @@ export function buildUpdatePayload(values: DeviceFormValues): UpdateDeviceReques
     session: normalizeText(values.session) ?? 'tmex',
     defaultWorkingDir: normalizeText(values.defaultWorkingDir) ?? '',
     authMode: values.authMode,
+    ...buildProxyFields(values),
   };
 
   if (values.authMode === 'password' && values.password) {
@@ -138,8 +186,38 @@ export function isValidSshPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
+// 过滤可用于跳板机的候选 SSH 设备：排除本地设备、自身以及选择后会形成环的下游设备。
+export function getAvailableJumpDevices(
+  devices: readonly Device[],
+  currentDeviceId?: string
+): Device[] {
+  const byId = new Map<string, Device>();
+  for (const dev of devices) {
+    byId.set(dev.id, dev);
+  }
+
+  const wouldCreateCycle = (candidateId: string): boolean => {
+    if (!currentDeviceId) return false;
+    const visited = new Set<string>([currentDeviceId]);
+    let cursor: string | undefined = candidateId;
+    while (cursor) {
+      if (visited.has(cursor)) {
+        return true;
+      }
+      visited.add(cursor);
+      const dev = byId.get(cursor);
+      cursor = dev?.proxyMode === 'jumpDevice' ? dev.jumpDeviceId : undefined;
+    }
+    return false;
+  };
+
+  return devices.filter(
+    (dev) => dev.type === 'ssh' && dev.id !== currentDeviceId && !wouldCreateCycle(dev.id)
+  );
+}
+
 // SSH 设备：host/端口/用户名在创建与编辑时均为强校验必填项；
-// sshConfigRef 仅在认证方式为 configRef 时必填。
+// sshConfigRef 仅在认证方式为 configRef 时必填；跳板机/自定义代理按 proxyMode 校验。
 // 返回首个未通过校验的 i18n key，全部通过返回 null。
 export function validateDeviceForm(values: DeviceFormValues): string | null {
   if (values.type !== 'ssh') {
@@ -156,6 +234,12 @@ export function validateDeviceForm(values: DeviceFormValues): string | null {
   }
   if (values.authMode === 'configRef' && !values.sshConfigRef.trim()) {
     return 'validation.sshConfigRequired';
+  }
+  if (values.proxyMode === 'jumpDevice' && !values.jumpDeviceId.trim()) {
+    return 'validation.jumpDeviceRequired';
+  }
+  if (values.proxyMode === 'customProxy' && !values.proxyId.trim()) {
+    return 'validation.proxyRequired';
   }
   return null;
 }

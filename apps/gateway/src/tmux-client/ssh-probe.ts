@@ -1,11 +1,12 @@
 import type { Device } from '@tmex/shared';
-import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
+import { Client, type ClientChannel } from 'ssh2';
 
 import { decryptWithContext } from '../crypto';
-import { getDeviceById } from '../db';
+import { type CustomProxyRecord, getDeviceById, getProxyRecordById } from '../db';
 import { connectionAlertNotifier } from '../push/connection-alerts';
+import { openProxyTunnel } from './proxy-tunnel';
 import { buildSshBootstrapScript, parseSshBootstrapOutput } from './ssh-bootstrap';
-import { resolveSshConnectConfig } from './ssh-connect-config';
+import { type SshChainConnection, connectSshChain } from './ssh-chain';
 
 export interface SshProbeResult {
   success: boolean;
@@ -16,40 +17,10 @@ export interface SshProbeResult {
 
 interface ProbeSshDeviceDeps {
   getDevice: (deviceId: string) => Device | null;
+  getProxyRecord: (proxyId: string) => CustomProxyRecord | null;
   decrypt: typeof decryptWithContext;
   createClient: () => Client;
-}
-
-async function connectClient(client: Client, authConfig: ConnectConfig): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const resolveOnce = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      resolve();
-    };
-    const rejectOnce = (error: Error) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      reject(error);
-    };
-
-    client.on('ready', () => {
-      resolveOnce();
-    });
-    client.on('error', (error) => {
-      rejectOnce(error);
-    });
-    client.on('close', () => {
-      rejectOnce(new Error('SSH connection closed before ready'));
-    });
-
-    client.connect(authConfig);
-  });
+  openProxyTunnel: typeof openProxyTunnel;
 }
 
 async function runBootstrap(client: Client): Promise<string> {
@@ -105,8 +76,10 @@ export async function probeSshDevice(
 ): Promise<SshProbeResult> {
   const deps: ProbeSshDeviceDeps = {
     getDevice: inputDeps.getDevice ?? ((currentDeviceId) => getDeviceById(currentDeviceId)),
+    getProxyRecord: inputDeps.getProxyRecord ?? ((proxyId) => getProxyRecordById(proxyId)),
     decrypt: inputDeps.decrypt ?? decryptWithContext,
     createClient: inputDeps.createClient ?? (() => new Client()),
+    openProxyTunnel: inputDeps.openProxyTunnel ?? openProxyTunnel,
   };
 
   const device = deps.getDevice(deviceId);
@@ -117,12 +90,17 @@ export async function probeSshDevice(
     throw new Error(`Ssh probe only supports ssh device: ${deviceId}`);
   }
 
-  const client = deps.createClient();
+  let chain: SshChainConnection | null = null;
 
   try {
-    const authConfig = await resolveSshConnectConfig(device, deps.decrypt);
-    await connectClient(client, authConfig);
-    const output = await runBootstrap(client);
+    chain = await connectSshChain(device, {
+      getDevice: deps.getDevice,
+      getProxyRecord: deps.getProxyRecord,
+      decrypt: deps.decrypt,
+      createClient: deps.createClient,
+      openProxyTunnel: deps.openProxyTunnel,
+    });
+    const output = await runBootstrap(chain.client);
     const parsed = parseSshBootstrapOutput(output);
     if (!parsed.ok) {
       await connectionAlertNotifier.notify({
@@ -158,6 +136,6 @@ export async function probeSshDevice(
       rawMessage: error instanceof Error ? error.message : String(error),
     };
   } finally {
-    client.end();
+    chain?.close();
   }
 }

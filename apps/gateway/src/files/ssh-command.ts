@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Device, FileErrorCode } from '@tmex/shared';
 import { decryptWithContext } from '../crypto';
 import { quoteShellArg } from '../tmux-client/command-builder';
+import { type TargetTcpBridge, openTargetTcpBridge } from '../tmux-client/ssh-chain';
 import { resolveSshConnectConfig } from '../tmux-client/ssh-connect-config';
 
 export class RsyncAuthError extends Error {
@@ -71,18 +72,23 @@ function writeTempKey(privateKey: string): { keyPath: string; cleanup: () => voi
 }
 
 // 为某设备构造 rsync 的传输规格。local→直接本地路径；ssh→构造 -e ssh + user@host: 前缀。
-// resolveConfig 可注入以便单测（默认走真实 resolveSshConnectConfig）。
+// resolveConfig / openBridge 可注入以便单测（默认走真实 resolveSshConnectConfig 与 openTargetTcpBridge）。
 export async function buildRsyncDeviceSpec(
   device: Device,
   decrypt: typeof decryptWithContext = decryptWithContext,
-  resolveConfig: typeof resolveSshConnectConfig = resolveSshConnectConfig
+  resolveConfig: typeof resolveSshConnectConfig = resolveSshConnectConfig,
+  openBridge: (target: Device) => Promise<TargetTcpBridge | null> = (target) =>
+    openTargetTcpBridge(target, { decrypt, resolveConnectConfig: resolveConfig })
 ): Promise<RsyncDeviceSpec> {
   if (device.type === 'local') {
     return { targetPrefix: '', rsh: undefined, env: {}, cleanup: () => {} };
   }
 
-  // configRef：直接用别名让 ssh 读 ~/.ssh/config（最忠实，支持 ProxyJump 等）
-  if (device.authMode === 'configRef' && device.sshConfigRef?.trim()) {
+  const usesManagedHopOrProxy =
+    device.proxyMode === 'jumpDevice' || device.proxyMode === 'customProxy';
+
+  // 直连 configRef：直接用别名让 ssh 读 ~/.ssh/config（最忠实，支持原生配置）
+  if (!usesManagedHopOrProxy && device.authMode === 'configRef' && device.sshConfigRef?.trim()) {
     const alias = device.sshConfigRef.trim();
     return {
       targetPrefix: `${alias}:`,
@@ -92,61 +98,88 @@ export async function buildRsyncDeviceSpec(
     };
   }
 
-  const cfg = await resolveConfig(device, decrypt);
-  if (!cfg.host) {
-    throw new RsyncAuthError('connection_failed', 'SSH 设备缺少 host');
-  }
-  const port = cfg.port ?? 22;
-  const target = cfg.username ? `${cfg.username}@${cfg.host}` : cfg.host;
-  const sshArgs = ['ssh', '-p', String(port), ...SSH_BASE_OPTS];
-  const env: Record<string, string> = {};
   const cleanups: Array<() => void> = [];
+  let bridge: TargetTcpBridge | null = null;
+  if (usesManagedHopOrProxy) {
+    try {
+      bridge = await openBridge(device);
+    } catch (err) {
+      throw new RsyncAuthError(
+        'connection_failed',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+    if (bridge) {
+      cleanups.push(bridge.close);
+    }
+  }
 
-  if (cfg.privateKey) {
-    const { keyPath, cleanup } = writeTempKey(String(cfg.privateKey));
-    sshArgs.push('-i', keyPath, '-o', 'IdentitiesOnly=yes');
-    cleanups.push(cleanup);
-    if (cfg.agent) {
-      // 兼有 ssh-agent，可解 passphrase 私钥；非交互
+  const cleanupAll = () => {
+    for (const c of cleanups) c();
+  };
+
+  try {
+    const cfg = bridge ? bridge.targetConfig : await resolveConfig(device, decrypt);
+    if (!cfg.host) {
+      throw new RsyncAuthError('connection_failed', 'SSH 设备缺少 host');
+    }
+    const connectHost = bridge ? '127.0.0.1' : cfg.host;
+    const port = bridge ? bridge.localPort : (cfg.port ?? 22);
+    const target = cfg.username ? `${cfg.username}@${connectHost}` : connectHost;
+    const sshArgs = ['ssh', '-p', String(port), ...SSH_BASE_OPTS];
+    if (bridge) {
+      // 以真实目标地址作为 HostKeyAlias，避免多台内网主机复用 127.0.0.1 时 known_hosts 冲突
+      sshArgs.push('-o', `HostKeyAlias=${bridge.targetHost}:${bridge.targetPort}`);
+    }
+    const env: Record<string, string> = {};
+
+    if (cfg.privateKey) {
+      const { keyPath, cleanup } = writeTempKey(String(cfg.privateKey));
+      sshArgs.push('-i', keyPath, '-o', 'IdentitiesOnly=yes');
+      cleanups.push(cleanup);
+      if (cfg.agent) {
+        // 兼有 ssh-agent，可解 passphrase 私钥；非交互
+        env.SSH_AUTH_SOCK = String(cfg.agent);
+        sshArgs.push('-o', 'BatchMode=yes');
+      } else if (cfg.passphrase) {
+        // passphrase 私钥：用 askpass 回答 passphrase 提示
+        const ap = setupAskpass(String(cfg.passphrase));
+        Object.assign(env, ap.env);
+        cleanups.push(ap.cleanup);
+      } else {
+        sshArgs.push('-o', 'BatchMode=yes');
+      }
+    } else if (cfg.agent) {
       env.SSH_AUTH_SOCK = String(cfg.agent);
       sshArgs.push('-o', 'BatchMode=yes');
-    } else if (cfg.passphrase) {
-      // passphrase 私钥：用 askpass 回答 passphrase 提示
-      const ap = setupAskpass(String(cfg.passphrase));
+    } else if (cfg.password) {
+      // 密码认证：用 askpass 回答 password / keyboard-interactive 提示
+      const ap = setupAskpass(String(cfg.password));
       Object.assign(env, ap.env);
       cleanups.push(ap.cleanup);
+      sshArgs.push(
+        '-o',
+        'PreferredAuthentications=password,keyboard-interactive',
+        '-o',
+        'NumberOfPasswordPrompts=1'
+      );
     } else {
-      sshArgs.push('-o', 'BatchMode=yes');
+      throw new RsyncAuthError(
+        'auth_unsupported',
+        '未找到可用于 rsync 的认证方式（密钥 / ssh-agent / 密码）'
+      );
     }
-  } else if (cfg.agent) {
-    env.SSH_AUTH_SOCK = String(cfg.agent);
-    sshArgs.push('-o', 'BatchMode=yes');
-  } else if (cfg.password) {
-    // 密码认证：用 askpass 回答 password / keyboard-interactive 提示
-    const ap = setupAskpass(String(cfg.password));
-    Object.assign(env, ap.env);
-    cleanups.push(ap.cleanup);
-    sshArgs.push(
-      '-o',
-      'PreferredAuthentications=password,keyboard-interactive',
-      '-o',
-      'NumberOfPasswordPrompts=1'
-    );
-  } else {
-    throw new RsyncAuthError(
-      'auth_unsupported',
-      '未找到可用于 rsync 的认证方式（密钥 / ssh-agent / 密码）'
-    );
-  }
 
-  return {
-    targetPrefix: `${target}:`,
-    rsh: sshArgs.join(' '),
-    env,
-    cleanup: () => {
-      for (const c of cleanups) c();
-    },
-  };
+    return {
+      targetPrefix: `${target}:`,
+      rsh: sshArgs.join(' '),
+      env,
+      cleanup: cleanupAll,
+    };
+  } catch (err) {
+    cleanupAll();
+    throw err;
+  }
 }
 
 // 构造 rsync 的目标参数：local 直接用路径；ssh 用 prefix + 单引号包裹的远端路径（防远端 shell 切分）

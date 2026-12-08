@@ -96,6 +96,45 @@ export interface StartUpgradeRequest {
 
 export type DeviceType = 'local' | 'ssh';
 export type AuthMode = 'password' | 'key' | 'agent' | 'configRef' | 'auto';
+export type DeviceProxyMode = 'none' | 'jumpDevice' | 'customProxy';
+export type ProxyType = 'socks5' | 'http';
+
+export interface CustomProxy {
+  id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  hasPassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProxyRequest {
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
+
+export interface UpdateProxyRequest {
+  name?: string;
+  type?: ProxyType;
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  clearPassword?: boolean;
+}
+
+export interface TestProxyResult {
+  success: boolean;
+  message?: string;
+  rawMessage?: string;
+}
 
 export interface Device {
   id: string;
@@ -111,6 +150,9 @@ export interface Device {
   privateKeyEnc?: string;
   privateKeyPassphraseEnc?: string;
   defaultWorkingDir?: string;
+  proxyMode?: DeviceProxyMode;
+  jumpDeviceId?: string;
+  proxyId?: string;
   // device tree 中的自定义显示顺序，升序；越小越靠前
   sortOrder: number;
   createdAt: string;
@@ -604,6 +646,9 @@ export interface CreateDeviceRequest {
   password?: string;
   privateKey?: string;
   privateKeyPassphrase?: string;
+  proxyMode?: DeviceProxyMode;
+  jumpDeviceId?: string | null;
+  proxyId?: string | null;
 }
 
 export interface UpdateDeviceRequest {
@@ -618,6 +663,9 @@ export interface UpdateDeviceRequest {
   password?: string;
   privateKey?: string;
   privateKeyPassphrase?: string;
+  proxyMode?: DeviceProxyMode;
+  jumpDeviceId?: string | null;
+  proxyId?: string | null;
 }
 
 export interface TestConnectionResult {

@@ -108,7 +108,21 @@
       "localDevice": "本地设备",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "修改设备",
-      "delete": "删除"
+      "delete": "删除",
+      "proxyMode": "连接路径",
+      "proxyModeNone": "直连",
+      "proxyModeJumpDevice": "SSH 跳板机",
+      "proxyModeCustomProxy": "自定义代理",
+      "jumpDevice": "跳板机设备",
+      "jumpDevicePlaceholder": "选择已有 SSH 设备作为跳板机",
+      "jumpDeviceHint": "通过所选 SSH 设备端口转发连接目标服务器，支持多级跳板组合。",
+      "jumpDeviceEmpty": "暂无可用的 SSH 跳板机设备",
+      "customProxy": "自定义代理",
+      "customProxyPlaceholder": "选择自定义代理",
+      "customProxyEmpty": "暂无自定义代理，点击右侧按钮添加",
+      "manageProxies": "代理管理",
+      "badgeViaJump": "经由 {{name}}",
+      "badgeViaProxy": "代理 {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -510,7 +524,11 @@
       "unknown": "连接失败：{{message}}",
       "reconnecting": "连接中断，{{delay}} 秒后自动重连（{{attempt}}/{{maxRetries}}）",
       "reconnectFailed": "自动重连失败，请手动重试",
-      "reconnected": "设备已自动重连"
+      "reconnected": "设备已自动重连",
+      "proxyAuthFailed": "代理认证失败：请检查自定义代理的用户名和密码",
+      "proxyTimeout": "代理连接超时：无法连接代理服务器，请检查代理地址与端口",
+      "proxyConnectFailed": "代理连接失败：无法通过代理建立隧道，请检查代理配置与目标可达性",
+      "jumpHostFailed": "跳板机连接失败：请检查跳板机连通性、认证信息及转发权限"
     },
     "deviceStatus": {
       "reconnecting": "重连中 {{delay}}s",
@@ -610,7 +628,20 @@
       "upgradeVersionRequired": "缺少目标版本号。",
       "updateCheckFailed": "查询 npm registry 失败。",
       "terminalShortcutsTooMany": "快捷键数量过多",
-      "terminalShortcutInvalid": "快捷键配置不合法"
+      "terminalShortcutInvalid": "快捷键配置不合法",
+      "proxyNameRequired": "代理名称不能为空",
+      "proxyTypeInvalid": "代理类型必须是 socks5 或 http",
+      "proxyHostRequired": "代理主机不能为空",
+      "proxyPortInvalid": "代理端口必须是 1-65535 的整数",
+      "proxyNotFound": "自定义代理不存在",
+      "proxyInUse": "该代理正被以下设备使用，无法删除：{{devices}}",
+      "proxyModeInvalid": "无效的连接路径模式",
+      "jumpDeviceRequired": "请选择有效的 SSH 跳板机",
+      "jumpDeviceSelf": "不能将设备自身设为跳板机",
+      "jumpDeviceInvalid": "所选跳板机不存在或不是 SSH 设备",
+      "jumpDeviceCycle": "跳板机链路存在循环引用，请重新选择",
+      "jumpDeviceTooDeep": "跳板机链路不能超过 {{max}} 跳",
+      "jumpDeviceInUse": "该设备正被以下设备作为跳板机使用，无法删除：{{devices}}"
     },
     "notification": {
       "clickToJump": "点击跳转到对应 Pane",
@@ -923,7 +954,12 @@
       "hostRequired": "SSH 设备需要填写主机地址",
       "portRequired": "SSH 设备需要填写有效端口",
       "usernameRequired": "SSH 设备需要填写用户名",
-      "sshConfigRequired": "SSH 设备需要填写 ssh config 路径"
+      "sshConfigRequired": "SSH 设备需要填写 ssh config 路径",
+      "jumpDeviceRequired": "请选择 SSH 跳板机",
+      "proxyRequired": "请选择自定义代理",
+      "proxyNameRequired": "代理名称为必填项",
+      "proxyHostRequired": "代理主机为必填项",
+      "proxyPortRequired": "代理端口需在 1–65535 之间"
     },
     "files": {
       "title": "文件",
@@ -1005,6 +1041,35 @@
       "binary": "二进制文件无法预览",
       "download": "下载",
       "openRaw": "打开原始文件"
+    },
+    "proxy": {
+      "title": "自定义代理管理",
+      "description": "管理可复用的 SOCKS5 / HTTP 代理，供 SSH 设备或跳板机选用",
+      "add": "添加代理",
+      "edit": "编辑代理",
+      "empty": "尚未配置自定义代理",
+      "name": "代理名称",
+      "namePlaceholder": "例如：公司 SOCKS5 代理",
+      "type": "协议类型",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "代理主机",
+      "hostPlaceholder": "127.0.0.1 或 proxy.example.com",
+      "port": "端口",
+      "username": "用户名（可选）",
+      "usernamePlaceholder": "留空表示无认证",
+      "password": "密码（可选）",
+      "passwordPlaceholderEdit": "留空保持原密码不变",
+      "clearPassword": "清除已保存的密码",
+      "hasAuth": "账密认证",
+      "deleteConfirm": "删除此代理？",
+      "deleteDescription": "代理 \"{{name}}\" 将被永久移除，此操作无法撤销。",
+      "createFailed": "创建代理失败",
+      "updateFailed": "更新代理失败",
+      "deleteFailed": "删除代理失败",
+      "loadFailed": "加载代理列表失败",
+      "testFailed": "代理连接测试失败",
+      "testSuccess": "代理连接可用"
     }
   }
 }

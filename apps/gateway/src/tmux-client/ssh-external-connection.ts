@@ -4,7 +4,12 @@ import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
 
 import { config } from '../config';
 import { decryptWithContext } from '../crypto';
-import { getDeviceById, updateDeviceRuntimeStatus } from '../db';
+import {
+  type CustomProxyRecord,
+  getDeviceById,
+  getProxyRecordById,
+  updateDeviceRuntimeStatus,
+} from '../db';
 import { resolveSshAgentSocket, resolveSshUsername } from '../tmux/ssh-auth';
 import {
   PANE_HISTORY_CAPTURE_INFO_FORMAT,
@@ -32,6 +37,7 @@ import { buildEnsureGhosttyTerminfoScript } from './ghostty-terminfo';
 import { encodeBytesToHexChunks, encodeInputToHexChunks } from './input-encoder';
 import { ConnectionLifecycleEmitter } from './lifecycle-emitter';
 import type { PaneStreamNotification } from './pane-stream-parser';
+import { openProxyTunnel } from './proxy-tunnel';
 import { ensureStableServerEpoch } from './server-epoch';
 import {
   PANE_SNAPSHOT_FORMAT,
@@ -48,7 +54,7 @@ import {
 } from './snapshot-format';
 import { SnapshotRefreshCoordinator } from './snapshot-refresh-coordinator';
 import { buildSshBootstrapScript, parseSshBootstrapOutput } from './ssh-bootstrap';
-import { resolveSshConnectConfig } from './ssh-connect-config';
+import { type SshChainConnection, connectSshChain } from './ssh-chain';
 import { TmuxTargetMissingError, isTargetMissingMessage } from './target-missing';
 import { createThemeSubscriptionTracker } from './theme-subscriptions';
 import { isControlModeSupported, parseTmuxVersion } from './tmux-version';
@@ -70,8 +76,10 @@ interface PendingShellCommand {
 
 interface SshExternalTmuxConnectionDeps {
   getDevice: (deviceId: string) => Device | null;
+  getProxyRecord: (proxyId: string) => CustomProxyRecord | null;
   decrypt: typeof decryptWithContext;
   createClient: () => Client;
+  openProxyTunnel: typeof openProxyTunnel;
 }
 
 interface ControlChannelHandle {
@@ -122,6 +130,7 @@ export class SshExternalTmuxConnection {
   private themeSubscriptions = createThemeSubscriptionTracker();
   private themeSubscriptionsRestored = false;
   private sshClient: Client | null = null;
+  private sshChain: SshChainConnection | null = null;
   private commandStream: ClientChannel | null = null;
   private commandStdoutBuffer = '';
   private pendingCommand: PendingShellCommand | null = null;
@@ -141,8 +150,10 @@ export class SshExternalTmuxConnection {
     this.callbacks = options;
     this.deps = {
       getDevice: inputDeps.getDevice ?? ((deviceId) => getDeviceById(deviceId)),
+      getProxyRecord: inputDeps.getProxyRecord ?? ((proxyId) => getProxyRecordById(proxyId)),
       decrypt: inputDeps.decrypt ?? decryptWithContext,
       createClient: inputDeps.createClient ?? (() => new Client()),
+      openProxyTunnel: inputDeps.openProxyTunnel ?? openProxyTunnel,
     };
     this.lifecycle = new ConnectionLifecycleEmitter({
       getDevice: () => this.device ?? this.deps.getDevice(this.deviceId),
@@ -647,58 +658,53 @@ export class SshExternalTmuxConnection {
     if (!this.device) {
       throw new Error('SSH device not loaded');
     }
-    const authConfig = await resolveSshConnectConfig(this.device, this.deps.decrypt);
 
-    const client = this.deps.createClient();
-    this.sshClient = client;
-
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const resolveOnce = () => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        resolve();
-      };
-      const rejectOnce = (error: Error) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        reject(error);
-      };
-
-      client.on('ready', () => {
-        resolveOnce();
+    const handleRuntimeError = (error: Error) => {
+      updateDeviceRuntimeStatus(this.deviceId, {
+        lastSeenAt: new Date().toISOString(),
+        tmuxAvailable: false,
+        lastError: error.message,
       });
-      client.on('error', (error) => {
-        updateDeviceRuntimeStatus(this.deviceId, {
-          lastSeenAt: new Date().toISOString(),
-          tmuxAvailable: false,
-          lastError: error.message,
-        });
-        if (!settled) {
-          rejectOnce(error);
-          return;
-        }
-        if (!this.manualDisconnect) {
-          this.callbacks.onError(error);
-          void this.shutdownInternal(true);
-        }
-      });
-      client.on('close', () => {
-        if (!settled) {
-          rejectOnce(new Error('SSH connection closed before ready'));
-          return;
-        }
-        if (!this.manualDisconnect) {
-          void this.shutdownInternal(true);
-        }
-      });
+      if (!this.manualDisconnect) {
+        this.callbacks.onError(error);
+        void this.shutdownInternal(true);
+      }
+    };
 
-      client.connect(authConfig);
-    });
+    const handleRuntimeClose = () => {
+      if (!this.manualDisconnect) {
+        void this.shutdownInternal(true);
+      }
+    };
+
+    try {
+      const chain = await connectSshChain(
+        this.device,
+        {
+          getDevice: this.deps.getDevice,
+          getProxyRecord: this.deps.getProxyRecord,
+          decrypt: this.deps.decrypt,
+          createClient: this.deps.createClient,
+          openProxyTunnel: this.deps.openProxyTunnel,
+        },
+        {
+          onTargetError: handleRuntimeError,
+          onIntermediateError: handleRuntimeError,
+          onTargetClose: handleRuntimeClose,
+          onIntermediateClose: handleRuntimeClose,
+        }
+      );
+      this.sshChain = chain;
+      this.sshClient = chain.client;
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      updateDeviceRuntimeStatus(this.deviceId, {
+        lastSeenAt: new Date().toISOString(),
+        tmuxAvailable: false,
+        lastError: err.message,
+      });
+      throw err;
+    }
   }
 
   private async openCommandChannel(): Promise<void> {
@@ -1998,7 +2004,12 @@ export class SshExternalTmuxConnection {
       this.commandStream?.close();
       this.commandStream?.destroy();
       this.commandStream = null;
-      this.sshClient?.end();
+      if (this.sshChain) {
+        this.sshChain.close();
+        this.sshChain = null;
+      } else {
+        this.sshClient?.end();
+      }
       this.sshClient = null;
     })();
 

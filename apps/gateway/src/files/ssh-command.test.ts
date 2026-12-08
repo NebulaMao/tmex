@@ -127,6 +127,36 @@ describe('buildRsyncDeviceSpec', () => {
       buildRsyncDeviceSpec(device({ authMode: 'auto' }), noopDecrypt, resolveConfig)
     ).rejects.toBeInstanceOf(RsyncAuthError);
   });
+
+  test('jumpDevice routes ssh through loopback bridge with HostKeyAlias and cleans up bridge', async () => {
+    let bridgeClosed = false;
+    const spec = await buildRsyncDeviceSpec(
+      device({ authMode: 'agent', proxyMode: 'jumpDevice', jumpDeviceId: 'hop-1' }),
+      noopDecrypt,
+      undefined,
+      async () => ({
+        localPort: 41234,
+        targetHost: '10.10.0.8',
+        targetPort: 2222,
+        targetConfig: {
+          host: '10.10.0.8',
+          port: 2222,
+          username: 'ops',
+          agent: '/tmp/agent.sock',
+        },
+        close: () => {
+          bridgeClosed = true;
+        },
+      })
+    );
+
+    expect(spec.targetPrefix).toBe('ops@127.0.0.1:');
+    expect(spec.rsh).toContain('-p 41234');
+    expect(spec.rsh).toContain('HostKeyAlias=10.10.0.8:2222');
+    expect(spec.env.SSH_AUTH_SOCK).toBe('/tmp/agent.sock');
+    spec.cleanup();
+    expect(bridgeClosed).toBe(true);
+  });
 });
 
 describe('rsync arg builders', () => {

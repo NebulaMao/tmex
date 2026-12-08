@@ -5,8 +5,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   devicesQueryKey as defaultDevicesQueryKey,
+  proxiesQueryKey as defaultProxiesQueryKey,
   deleteDevice as deleteDeviceApi,
   fetchDevices,
+  fetchProxies,
 } from '@tmex/api-client';
 import type { Device } from '@tmex/shared';
 import { toBCP47 } from '@tmex/shared';
@@ -31,15 +33,19 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { DeviceCard } from './device-card';
 import { DeviceDialog } from './device-dialog';
-import { OPEN_ADD_DEVICE_EVENT } from './events';
+import { OPEN_ADD_DEVICE_EVENT, OPEN_MANAGE_PROXIES_EVENT } from './events';
+import { ProxyManagerDialog } from './proxy-manager-dialog';
 
 export interface DeviceManagementPanelHandle {
   openAddDevice(): void;
+  openManageProxies(): void;
 }
 
 export interface DeviceManagementPanelProps {
   /** 设备列表查询 key；多实例宿主按 gateway 区分，缺省与既有共享缓存一致 */
   devicesQueryKey?: readonly unknown[];
+  /** 自定义代理查询 key */
+  proxiesQueryKey?: readonly unknown[];
   /** 是否监听全局 OPEN_ADD_DEVICE_EVENT 打开新建对话框；多面板宿主可关掉改用 ref 控制 */
   listenOpenAddDeviceEvent?: boolean;
   className?: string;
@@ -48,6 +54,7 @@ export interface DeviceManagementPanelProps {
 
 export function DeviceManagementPanel({
   devicesQueryKey = defaultDevicesQueryKey,
+  proxiesQueryKey = defaultProxiesQueryKey,
   listenOpenAddDeviceEvent = true,
   className,
   ref,
@@ -55,23 +62,42 @@ export function DeviceManagementPanel({
   const { t } = useTranslation();
   const runtime = useRuntime();
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showProxyManager, setShowProxyManager] = useState(false);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<Device | null>(null);
   const queryClient = useQueryClient();
   const language = useSiteStore((state) => state.settings?.language ?? 'en_US');
 
-  useImperativeHandle(ref, () => ({ openAddDevice: () => setShowAddModal(true) }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      openAddDevice: () => setShowAddModal(true),
+      openManageProxies: () => setShowProxyManager(true),
+    }),
+    []
+  );
 
   useEffect(() => {
     if (!listenOpenAddDeviceEvent) return;
     const handleOpenAddDevice = () => setShowAddModal(true);
+    const handleOpenManageProxies = () => setShowProxyManager(true);
     window.addEventListener(OPEN_ADD_DEVICE_EVENT, handleOpenAddDevice);
-    return () => window.removeEventListener(OPEN_ADD_DEVICE_EVENT, handleOpenAddDevice);
+    window.addEventListener(OPEN_MANAGE_PROXIES_EVENT, handleOpenManageProxies);
+    return () => {
+      window.removeEventListener(OPEN_ADD_DEVICE_EVENT, handleOpenAddDevice);
+      window.removeEventListener(OPEN_MANAGE_PROXIES_EVENT, handleOpenManageProxies);
+    };
   }, [listenOpenAddDeviceEvent]);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: devicesQueryKey,
     queryFn: () => fetchDevices(runtime.apiClient),
+    throwOnError: false,
+  });
+
+  const { data: proxiesData } = useQuery({
+    queryKey: proxiesQueryKey,
+    queryFn: () => fetchProxies(runtime.apiClient),
     throwOnError: false,
   });
 
@@ -108,6 +134,22 @@ export function DeviceManagementPanel({
         a.name.localeCompare(b.name, toBCP47(language), { numeric: true, sensitivity: 'base' })
     );
   }, [data?.devices, language]);
+
+  const deviceNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const dev of devices) {
+      map.set(dev.id, dev.name);
+    }
+    return map;
+  }, [devices]);
+
+  const proxyNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of proxiesData?.proxies ?? []) {
+      map.set(p.id, p.name);
+    }
+    return map;
+  }, [proxiesData?.proxies]);
 
   return (
     <div
@@ -155,6 +197,10 @@ export function DeviceManagementPanel({
             <DeviceCard
               key={device.id}
               device={device}
+              jumpDeviceName={
+                device.jumpDeviceId ? deviceNamesById.get(device.jumpDeviceId) : undefined
+              }
+              proxyName={device.proxyId ? proxyNamesById.get(device.proxyId) : undefined}
               onEdit={() => setEditingDevice(device)}
               onDelete={() => setDeleteCandidate(device)}
             />
@@ -166,6 +212,7 @@ export function DeviceManagementPanel({
         <DeviceDialog
           mode="create"
           queryKey={devicesQueryKey}
+          proxiesQueryKey={proxiesQueryKey}
           onClose={() => setShowAddModal(false)}
         />
       )}
@@ -174,7 +221,14 @@ export function DeviceManagementPanel({
           mode="edit"
           device={editingDevice}
           queryKey={devicesQueryKey}
+          proxiesQueryKey={proxiesQueryKey}
           onClose={() => setEditingDevice(null)}
+        />
+      )}
+      {showProxyManager && (
+        <ProxyManagerDialog
+          proxiesQueryKey={proxiesQueryKey}
+          onClose={() => setShowProxyManager(false)}
         />
       )}
 

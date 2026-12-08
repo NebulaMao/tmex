@@ -78,7 +78,7 @@ export async function updateDevice(
   return payload.device;
 }
 
-// 既有调用方对删除失败一律展示固定文案，故不解析响应体中的 error 字段
+// 既有调用方对常规删除失败展示固定文案；409 冲突（如设备正被作为跳板机引用）透出服务端详细原因
 export async function deleteDevice(
   deviceId: string,
   errorMessage = 'Failed to delete device',
@@ -86,6 +86,9 @@ export async function deleteDevice(
 ): Promise<void> {
   const res = await client.fetch(`/api/devices/${deviceId}`, { method: 'DELETE' });
   if (!res.ok) {
+    if (res.status === 409) {
+      throw new Error(await parseApiError(res, errorMessage));
+    }
     throw new Error(errorMessage);
   }
 }

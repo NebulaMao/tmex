@@ -108,7 +108,21 @@
       "localDevice": "Local Device",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "Modify Device",
-      "delete": "Delete"
+      "delete": "Delete",
+      "proxyMode": "Connection Path",
+      "proxyModeNone": "Direct",
+      "proxyModeJumpDevice": "SSH Jump Host",
+      "proxyModeCustomProxy": "Custom Proxy",
+      "jumpDevice": "Jump Host",
+      "jumpDevicePlaceholder": "Select an existing SSH device",
+      "jumpDeviceHint": "Forwards traffic through the selected SSH device. Supports chained multi-hop setups.",
+      "jumpDeviceEmpty": "No available SSH jump devices",
+      "customProxy": "Custom Proxy",
+      "customProxyPlaceholder": "Select a custom proxy",
+      "customProxyEmpty": "No custom proxies yet — click the button to add one",
+      "manageProxies": "Proxies",
+      "badgeViaJump": "via {{name}}",
+      "badgeViaProxy": "proxy {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -510,7 +524,11 @@
       "unknown": "Connection failed: {{message}}",
       "reconnecting": "Connection interrupted, reconnecting in {{delay}} seconds ({{attempt}}/{{maxRetries}})",
       "reconnectFailed": "Auto-reconnect failed, please retry manually",
-      "reconnected": "Device reconnected automatically"
+      "reconnected": "Device reconnected automatically",
+      "proxyAuthFailed": "Proxy authentication failed: check proxy username and password",
+      "proxyTimeout": "Proxy connection timed out: check proxy host and port",
+      "proxyConnectFailed": "Proxy connection failed: unable to establish tunnel through proxy",
+      "jumpHostFailed": "Jump host connection failed: check jump host connectivity, auth, and forwarding permissions"
     },
     "deviceStatus": {
       "reconnecting": "Reconnecting {{delay}}s",
@@ -610,7 +628,20 @@
       "upgradeVersionRequired": "Target version is required.",
       "updateCheckFailed": "Failed to query the npm registry.",
       "terminalShortcutsTooMany": "Too many shortcuts",
-      "terminalShortcutInvalid": "Invalid shortcut configuration"
+      "terminalShortcutInvalid": "Invalid shortcut configuration",
+      "proxyNameRequired": "Proxy name is required",
+      "proxyTypeInvalid": "Proxy type must be socks5 or http",
+      "proxyHostRequired": "Proxy host is required",
+      "proxyPortInvalid": "Proxy port must be an integer between 1 and 65535",
+      "proxyNotFound": "Custom proxy not found",
+      "proxyInUse": "Proxy is currently used by devices: {{devices}}",
+      "proxyModeInvalid": "Invalid connection path mode",
+      "jumpDeviceRequired": "Please select a valid SSH jump host",
+      "jumpDeviceSelf": "Device cannot use itself as a jump host",
+      "jumpDeviceInvalid": "Selected jump host does not exist or is not an SSH device",
+      "jumpDeviceCycle": "Jump host chain contains a cycle",
+      "jumpDeviceTooDeep": "Jump host chain cannot exceed {{max}} hops",
+      "jumpDeviceInUse": "Device is currently used as a jump host by: {{devices}}"
     },
     "notification": {
       "clickToJump": "Click to jump to corresponding pane",
@@ -923,7 +954,12 @@
       "hostRequired": "Host is required for SSH devices",
       "portRequired": "A valid port is required for SSH devices",
       "usernameRequired": "Username is required for SSH devices",
-      "sshConfigRequired": "SSH config path is required for SSH devices"
+      "sshConfigRequired": "SSH config path is required for SSH devices",
+      "jumpDeviceRequired": "Please select an SSH jump host",
+      "proxyRequired": "Please select a custom proxy",
+      "proxyNameRequired": "Proxy name is required",
+      "proxyHostRequired": "Proxy host is required",
+      "proxyPortRequired": "Proxy port must be between 1 and 65535"
     },
     "files": {
       "title": "Files",
@@ -1005,6 +1041,35 @@
       "binary": "Binary file cannot be previewed",
       "download": "Download",
       "openRaw": "Open raw"
+    },
+    "proxy": {
+      "title": "Custom Proxies",
+      "description": "Manage reusable SOCKS5 / HTTP proxies for SSH devices and jump hosts",
+      "add": "Add Proxy",
+      "edit": "Edit Proxy",
+      "empty": "No custom proxies configured yet",
+      "name": "Name",
+      "namePlaceholder": "e.g. Office SOCKS5",
+      "type": "Protocol",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "Host",
+      "hostPlaceholder": "127.0.0.1 or proxy.example.com",
+      "port": "Port",
+      "username": "Username (optional)",
+      "usernamePlaceholder": "Leave empty for no auth",
+      "password": "Password (optional)",
+      "passwordPlaceholderEdit": "Leave empty to keep current password",
+      "clearPassword": "Clear saved password",
+      "hasAuth": "Auth",
+      "deleteConfirm": "Delete this proxy?",
+      "deleteDescription": "Proxy \"{{name}}\" will be permanently removed. This cannot be undone.",
+      "createFailed": "Failed to create proxy",
+      "updateFailed": "Failed to update proxy",
+      "deleteFailed": "Failed to delete proxy",
+      "loadFailed": "Failed to load proxies",
+      "testFailed": "Proxy connection test failed",
+      "testSuccess": "Proxy is reachable"
     }
   }
 }

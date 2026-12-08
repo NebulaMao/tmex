@@ -1,8 +1,20 @@
-// 设备增改对话框：local/ssh 表单（四种 authMode）、校验与提交，成功后按注入的 queryKey 失效缓存。
+// 设备增改对话框：local/ssh 表单（四种 authMode + 跳板机/自定义代理）、校验与提交，成功后按注入的 queryKey 失效缓存。
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { createDevice as createDeviceApi, updateDevice as updateDeviceApi } from '@tmex/api-client';
-import type { CreateDeviceRequest, Device, UpdateDeviceRequest } from '@tmex/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  createDevice as createDeviceApi,
+  proxiesQueryKey as defaultProxiesQueryKey,
+  fetchDevices,
+  fetchProxies,
+  updateDevice as updateDeviceApi,
+} from '@tmex/api-client';
+import type {
+  CreateDeviceRequest,
+  CustomProxy,
+  Device,
+  DeviceProxyMode,
+  UpdateDeviceRequest,
+} from '@tmex/shared';
 import { useRuntime } from '@tmex/stores/react';
 import { Button } from '@tmex/ui/button';
 import {
@@ -16,7 +28,8 @@ import {
 import { Input } from '@tmex/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tmex/ui/select';
 import { Textarea } from '@tmex/ui/textarea';
-import { type FormEvent, useState } from 'react';
+import { Network } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -24,27 +37,58 @@ import {
   buildCreatePayload,
   buildUpdatePayload,
   createDefaultFormValues,
+  getAvailableJumpDevices,
   isValidSshPort,
   validateDeviceForm,
 } from './device-form';
+import { ProxyManagerDialog } from './proxy-manager-dialog';
 
 export interface DeviceDialogProps {
   mode: 'create' | 'edit';
   device?: Device;
   onClose: () => void;
   queryKey: readonly unknown[];
+  proxiesQueryKey?: readonly unknown[];
 }
 
-export function DeviceDialog({ mode, device, onClose, queryKey }: DeviceDialogProps) {
+export function DeviceDialog({
+  mode,
+  device,
+  onClose,
+  queryKey,
+  proxiesQueryKey = defaultProxiesQueryKey,
+}: DeviceDialogProps) {
   const { t } = useTranslation();
   const runtime = useRuntime();
   const queryClient = useQueryClient();
   const [formData, setFormData] = useState<DeviceFormValues>(createDefaultFormValues(device));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [showProxyManager, setShowProxyManager] = useState(false);
 
   const isEditMode = mode === 'edit';
   const isSSH = formData.type === 'ssh';
+
+  const { data: devicesData } = useQuery({
+    queryKey,
+    queryFn: () => fetchDevices(runtime.apiClient),
+    enabled: isSSH,
+    throwOnError: false,
+  });
+
+  const { data: proxiesData } = useQuery({
+    queryKey: proxiesQueryKey,
+    queryFn: () => fetchProxies(runtime.apiClient),
+    enabled: isSSH,
+    throwOnError: false,
+  });
+
+  const availableJumpDevices = useMemo(
+    () => getAvailableJumpDevices(devicesData?.devices ?? [], device?.id),
+    [devicesData?.devices, device?.id]
+  );
+
+  const proxies = proxiesData?.proxies ?? [];
 
   const createDevice = useMutation({
     mutationFn: (payload: CreateDeviceRequest) =>
@@ -107,6 +151,9 @@ export function DeviceDialog({ mode, device, onClose, queryKey }: DeviceDialogPr
   const sshHostInputId = `${mode}-device-host`;
   const sshPortInputId = `${mode}-device-port`;
   const sshUsernameInputId = `${mode}-device-username`;
+  const proxyModeSelectId = `${mode}-device-proxy-mode`;
+  const jumpDeviceSelectId = `${mode}-device-jump-device`;
+  const customProxySelectId = `${mode}-device-custom-proxy`;
   const sessionInputId = `${mode}-device-session`;
   const defaultWorkingDirInputId = `${mode}-device-default-working-dir`;
   const authModeSelectId = `${mode}-device-auth-mode`;
@@ -124,6 +171,27 @@ export function DeviceDialog({ mode, device, onClose, queryKey }: DeviceDialogPr
     agent: t('device.authAgent'),
     configRef: t('device.authConfigRef'),
   };
+  const proxyModeLabels: Record<DeviceProxyMode, string> = {
+    none: t('device.proxyModeNone'),
+    jumpDevice: t('device.proxyModeJumpDevice'),
+    customProxy: t('device.proxyModeCustomProxy'),
+  };
+
+  const jumpDeviceLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const dev of availableJumpDevices) {
+      map[dev.id] = `${dev.name} (${dev.host ?? '-'}:${dev.port ?? 22})`;
+    }
+    return map;
+  }, [availableJumpDevices]);
+
+  const proxyLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of proxies) {
+      map[p.id] = `${p.name} (${p.type.toUpperCase()} ${p.host}:${p.port})`;
+    }
+    return map;
+  }, [proxies]);
 
   const sectionHeading = (text: string) => (
     <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -139,267 +207,410 @@ export function DeviceDialog({ mode, device, onClose, queryKey }: DeviceDialogPr
   );
 
   return (
-    <Dialog open={true} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-testid="device-dialog" className="w-full max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEditMode ? t('device.editDevice') : t('device.addDevice')}</DialogTitle>
-          <DialogDescription>
-            {isEditMode ? t('device.editDeviceDescription') : t('device.addDeviceDescription')}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={!showProxyManager} onOpenChange={(open) => !open && onClose()}>
+        <DialogContent data-testid="device-dialog" className="w-full max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{isEditMode ? t('device.editDevice') : t('device.addDevice')}</DialogTitle>
+            <DialogDescription>
+              {isEditMode ? t('device.editDeviceDescription') : t('device.addDeviceDescription')}
+            </DialogDescription>
+          </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="-mr-2 max-h-[min(70dvh,720px)] space-y-5 overflow-y-auto pr-2">
-            <section className="space-y-2.5">
-              {sectionHeading(t('device.sectionBasic'))}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5 sm:col-span-2">
-                  {fieldLabel(deviceNameInputId, t('device.name'), true)}
-                  <Input
-                    id={deviceNameInputId}
-                    data-testid="device-name-input"
-                    type="text"
-                    value={formData.name}
-                    onChange={(e) => setFormData((d) => ({ ...d, name: e.target.value }))}
-                    placeholder={t('device.namePlaceholder')}
-                    required
-                  />
-                </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="-mr-2 max-h-[min(70dvh,720px)] space-y-5 overflow-y-auto pr-2">
+              <section className="space-y-2.5">
+                {sectionHeading(t('device.sectionBasic'))}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    {fieldLabel(deviceNameInputId, t('device.name'), true)}
+                    <Input
+                      id={deviceNameInputId}
+                      data-testid="device-name-input"
+                      type="text"
+                      value={formData.name}
+                      onChange={(e) => setFormData((d) => ({ ...d, name: e.target.value }))}
+                      placeholder={t('device.namePlaceholder')}
+                      required
+                    />
+                  </div>
 
-                <div className="space-y-1.5">
-                  {fieldLabel(deviceTypeSelectId, t('device.type'))}
-                  <Select
-                    value={formData.type}
-                    onValueChange={(nextValue) => {
-                      if (!nextValue) return;
-                      const nextType = nextValue as 'local' | 'ssh';
-                      setFormData((d) => ({
-                        ...d,
-                        type: nextType,
-                        authMode:
-                          nextType === 'local'
-                            ? 'auto'
-                            : d.authMode === 'auto'
-                              ? 'agent'
-                              : d.authMode,
-                      }));
-                    }}
-                    disabled={isEditMode}
-                  >
-                    <SelectTrigger
-                      id={deviceTypeSelectId}
-                      data-testid="device-type-select"
-                      className="w-full"
+                  <div className="space-y-1.5">
+                    {fieldLabel(deviceTypeSelectId, t('device.type'))}
+                    <Select
+                      value={formData.type}
+                      onValueChange={(nextValue) => {
+                        if (!nextValue) return;
+                        const nextType = nextValue as 'local' | 'ssh';
+                        setFormData((d) => ({
+                          ...d,
+                          type: nextType,
+                          authMode:
+                            nextType === 'local'
+                              ? 'auto'
+                              : d.authMode === 'auto'
+                                ? 'agent'
+                                : d.authMode,
+                        }));
+                      }}
+                      disabled={isEditMode}
                     >
-                      <SelectValue placeholder={t('device.type')}>
-                        {(value) => typeLabels[value as string] ?? ''}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="local">{t('device.typeLocal')}</SelectItem>
-                      <SelectItem value="ssh">{t('device.typeSSH')}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  {fieldLabel(sessionInputId, t('device.session'))}
-                  <Input
-                    id={sessionInputId}
-                    data-testid="device-session-input"
-                    type="text"
-                    value={formData.session}
-                    onChange={(e) => setFormData((d) => ({ ...d, session: e.target.value }))}
-                    placeholder={t('device.sessionPlaceholder')}
-                  />
-                </div>
-
-                <div className="space-y-1.5 sm:col-span-2">
-                  {fieldLabel(defaultWorkingDirInputId, t('device.defaultWorkingDir'))}
-                  <Input
-                    id={defaultWorkingDirInputId}
-                    data-testid="device-default-working-dir-input"
-                    type="text"
-                    value={formData.defaultWorkingDir}
-                    onChange={(e) =>
-                      setFormData((d) => ({ ...d, defaultWorkingDir: e.target.value }))
-                    }
-                    placeholder={t('device.defaultWorkingDirPlaceholder')}
-                  />
-                </div>
-              </div>
-            </section>
-
-            {isSSH && (
-              <>
-                <section className="space-y-2.5">
-                  {sectionHeading(t('device.sectionConnection'))}
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div className="space-y-1.5 sm:col-span-2">
-                      {fieldLabel(sshHostInputId, t('device.host'), true)}
-                      <Input
-                        id={sshHostInputId}
-                        type="text"
-                        value={formData.host}
-                        onChange={(e) => setFormData((d) => ({ ...d, host: e.target.value }))}
-                        placeholder={t('device.hostPlaceholder')}
-                        aria-invalid={attempted && !formData.host.trim()}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {fieldLabel(sshPortInputId, t('device.port'), true)}
-                      <Input
-                        id={sshPortInputId}
-                        type="number"
-                        value={Number.isNaN(formData.port) ? '' : formData.port}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setFormData((d) => ({
-                            ...d,
-                            port: raw === '' ? Number.NaN : Number.parseInt(raw, 10),
-                          }));
-                        }}
-                        min={1}
-                        max={65535}
-                        aria-invalid={attempted && !isValidSshPort(formData.port)}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5 sm:col-span-2">
-                      {fieldLabel(sshUsernameInputId, t('device.username'), true)}
-                      <Input
-                        id={sshUsernameInputId}
-                        type="text"
-                        value={formData.username}
-                        onChange={(e) => setFormData((d) => ({ ...d, username: e.target.value }))}
-                        placeholder={t('device.usernamePlaceholder')}
-                        aria-invalid={attempted && !formData.username.trim()}
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                <section className="space-y-2.5">
-                  {sectionHeading(t('device.sectionAuth'))}
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
-                      {fieldLabel(authModeSelectId, t('device.authMode'))}
-                      <Select
-                        value={formData.authMode}
-                        onValueChange={(nextValue) => {
-                          if (!nextValue) return;
-                          setFormData((d) => ({
-                            ...d,
-                            authMode: nextValue as CreateDeviceRequest['authMode'],
-                          }));
-                        }}
+                      <SelectTrigger
+                        id={deviceTypeSelectId}
+                        data-testid="device-type-select"
+                        className="w-full"
                       >
-                        <SelectTrigger
-                          id={authModeSelectId}
-                          data-testid="device-auth-mode-select"
-                          className="w-full"
-                        >
-                          <SelectValue placeholder={t('device.authMode')}>
-                            {(value) => authLabels[value as string] ?? ''}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="password">{t('device.authPassword')}</SelectItem>
-                          <SelectItem value="key">{t('device.authKey')}</SelectItem>
-                          <SelectItem value="agent">{t('device.authAgent')}</SelectItem>
-                          <SelectItem value="configRef">{t('device.authConfigRef')}</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    {formData.authMode === 'password' && (
-                      <div className="space-y-1.5">
-                        {fieldLabel(passwordInputId, t('device.password'))}
-                        <Input
-                          id={passwordInputId}
-                          type="password"
-                          value={formData.password}
-                          onChange={(e) => setFormData((d) => ({ ...d, password: e.target.value }))}
-                        />
-                      </div>
-                    )}
-
-                    {formData.authMode === 'key' && (
-                      <>
-                        <div className="space-y-1.5">
-                          {fieldLabel(privateKeyTextareaId, t('device.privateKey'))}
-                          <Textarea
-                            id={privateKeyTextareaId}
-                            value={formData.privateKey}
-                            onChange={(e) =>
-                              setFormData((d) => ({ ...d, privateKey: e.target.value }))
-                            }
-                            className="h-28 font-mono text-xs"
-                            placeholder={t('device.privateKeyPlaceholder')}
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          {fieldLabel(privateKeyPassphraseInputId, t('device.passphrase'))}
-                          <Input
-                            id={privateKeyPassphraseInputId}
-                            type="password"
-                            value={formData.privateKeyPassphrase}
-                            onChange={(e) =>
-                              setFormData((d) => ({
-                                ...d,
-                                privateKeyPassphrase: e.target.value,
-                              }))
-                            }
-                          />
-                        </div>
-                      </>
-                    )}
-
-                    {formData.authMode === 'configRef' && (
-                      <div className="space-y-1.5">
-                        {fieldLabel(
-                          `${mode}-device-ssh-config-ref`,
-                          t('device.authConfigRef'),
-                          true
-                        )}
-                        <Input
-                          id={`${mode}-device-ssh-config-ref`}
-                          data-testid="device-ssh-config-ref-input"
-                          type="text"
-                          value={formData.sshConfigRef}
-                          onChange={(e) =>
-                            setFormData((d) => ({ ...d, sshConfigRef: e.target.value }))
-                          }
-                          placeholder={t('device.sshConfigRefPlaceholder')}
-                          aria-invalid={attempted && !formData.sshConfigRef.trim()}
-                        />
-                        <p className="text-[11px] text-muted-foreground">
-                          {t('device.sshConfigRefHint')}
-                        </p>
-                      </div>
-                    )}
+                        <SelectValue placeholder={t('device.type')}>
+                          {(value) => typeLabels[value as string] ?? ''}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="local">{t('device.typeLocal')}</SelectItem>
+                        <SelectItem value="ssh">{t('device.typeSSH')}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
-                </section>
-              </>
-            )}
-          </div>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="default"
-              data-testid="device-dialog-save"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? t('common.saving') : t('common.save')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+                  <div className="space-y-1.5">
+                    {fieldLabel(sessionInputId, t('device.session'))}
+                    <Input
+                      id={sessionInputId}
+                      data-testid="device-session-input"
+                      type="text"
+                      value={formData.session}
+                      onChange={(e) => setFormData((d) => ({ ...d, session: e.target.value }))}
+                      placeholder={t('device.sessionPlaceholder')}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-2">
+                    {fieldLabel(defaultWorkingDirInputId, t('device.defaultWorkingDir'))}
+                    <Input
+                      id={defaultWorkingDirInputId}
+                      data-testid="device-default-working-dir-input"
+                      type="text"
+                      value={formData.defaultWorkingDir}
+                      onChange={(e) =>
+                        setFormData((d) => ({ ...d, defaultWorkingDir: e.target.value }))
+                      }
+                      placeholder={t('device.defaultWorkingDirPlaceholder')}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {isSSH && (
+                <>
+                  <section className="space-y-2.5">
+                    {sectionHeading(t('device.sectionConnection'))}
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-1.5 sm:col-span-2">
+                        {fieldLabel(sshHostInputId, t('device.host'), true)}
+                        <Input
+                          id={sshHostInputId}
+                          type="text"
+                          value={formData.host}
+                          onChange={(e) => setFormData((d) => ({ ...d, host: e.target.value }))}
+                          placeholder={t('device.hostPlaceholder')}
+                          aria-invalid={attempted && !formData.host.trim()}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {fieldLabel(sshPortInputId, t('device.port'), true)}
+                        <Input
+                          id={sshPortInputId}
+                          type="number"
+                          value={Number.isNaN(formData.port) ? '' : formData.port}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setFormData((d) => ({
+                              ...d,
+                              port: raw === '' ? Number.NaN : Number.parseInt(raw, 10),
+                            }));
+                          }}
+                          min={1}
+                          max={65535}
+                          aria-invalid={attempted && !isValidSshPort(formData.port)}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-2">
+                        {fieldLabel(sshUsernameInputId, t('device.username'), true)}
+                        <Input
+                          id={sshUsernameInputId}
+                          type="text"
+                          value={formData.username}
+                          onChange={(e) => setFormData((d) => ({ ...d, username: e.target.value }))}
+                          placeholder={t('device.usernamePlaceholder')}
+                          aria-invalid={attempted && !formData.username.trim()}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {fieldLabel(proxyModeSelectId, t('device.proxyMode'))}
+                        <Select
+                          value={formData.proxyMode}
+                          onValueChange={(nextValue) => {
+                            if (!nextValue) return;
+                            setFormData((d) => ({
+                              ...d,
+                              proxyMode: nextValue as DeviceProxyMode,
+                            }));
+                          }}
+                        >
+                          <SelectTrigger
+                            id={proxyModeSelectId}
+                            data-testid="device-proxy-mode-select"
+                            className="w-full"
+                          >
+                            <SelectValue placeholder={t('device.proxyMode')}>
+                              {(value) => proxyModeLabels[value as DeviceProxyMode] ?? ''}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">{t('device.proxyModeNone')}</SelectItem>
+                            <SelectItem value="jumpDevice">
+                              {t('device.proxyModeJumpDevice')}
+                            </SelectItem>
+                            <SelectItem value="customProxy">
+                              {t('device.proxyModeCustomProxy')}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      {formData.proxyMode === 'jumpDevice' && (
+                        <div className="space-y-1.5 sm:col-span-3">
+                          {fieldLabel(jumpDeviceSelectId, t('device.jumpDevice'), true)}
+                          <Select
+                            value={formData.jumpDeviceId}
+                            onValueChange={(nextValue) => {
+                              setFormData((d) => ({ ...d, jumpDeviceId: nextValue ?? '' }));
+                            }}
+                            disabled={availableJumpDevices.length === 0}
+                          >
+                            <SelectTrigger
+                              id={jumpDeviceSelectId}
+                              data-testid="device-jump-device-select"
+                              className="w-full"
+                              aria-invalid={attempted && !formData.jumpDeviceId.trim()}
+                            >
+                              <SelectValue
+                                placeholder={
+                                  availableJumpDevices.length === 0
+                                    ? t('device.jumpDeviceEmpty')
+                                    : t('device.jumpDevicePlaceholder')
+                                }
+                              >
+                                {(value) => jumpDeviceLabels[value as string] ?? ''}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableJumpDevices.map((hop) => (
+                                <SelectItem key={hop.id} value={hop.id}>
+                                  {jumpDeviceLabels[hop.id]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-[11px] text-muted-foreground">
+                            {t('device.jumpDeviceHint')}
+                          </p>
+                        </div>
+                      )}
+
+                      {formData.proxyMode === 'customProxy' && (
+                        <div className="space-y-1.5 sm:col-span-3">
+                          {fieldLabel(customProxySelectId, t('device.customProxy'), true)}
+                          <div className="flex items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <Select
+                                value={formData.proxyId}
+                                onValueChange={(nextValue) => {
+                                  setFormData((d) => ({ ...d, proxyId: nextValue ?? '' }));
+                                }}
+                                disabled={proxies.length === 0}
+                              >
+                                <SelectTrigger
+                                  id={customProxySelectId}
+                                  data-testid="device-custom-proxy-select"
+                                  className="w-full"
+                                  aria-invalid={attempted && !formData.proxyId.trim()}
+                                >
+                                  <SelectValue
+                                    placeholder={
+                                      proxies.length === 0
+                                        ? t('device.customProxyEmpty')
+                                        : t('device.customProxyPlaceholder')
+                                    }
+                                  >
+                                    {(value) => proxyLabels[value as string] ?? ''}
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {proxies.map((proxy) => (
+                                    <SelectItem key={proxy.id} value={proxy.id}>
+                                      {proxyLabels[proxy.id]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid="device-open-proxy-manager"
+                              onClick={() => setShowProxyManager(true)}
+                            >
+                              <Network className="h-4 w-4" />
+                              {t('device.manageProxies')}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="space-y-2.5">
+                    {sectionHeading(t('device.sectionAuth'))}
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        {fieldLabel(authModeSelectId, t('device.authMode'))}
+                        <Select
+                          value={formData.authMode}
+                          onValueChange={(nextValue) => {
+                            if (!nextValue) return;
+                            setFormData((d) => ({
+                              ...d,
+                              authMode: nextValue as CreateDeviceRequest['authMode'],
+                            }));
+                          }}
+                        >
+                          <SelectTrigger
+                            id={authModeSelectId}
+                            data-testid="device-auth-mode-select"
+                            className="w-full"
+                          >
+                            <SelectValue placeholder={t('device.authMode')}>
+                              {(value) => authLabels[value as string] ?? ''}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="password">{t('device.authPassword')}</SelectItem>
+                            <SelectItem value="key">{t('device.authKey')}</SelectItem>
+                            <SelectItem value="agent">{t('device.authAgent')}</SelectItem>
+                            <SelectItem value="configRef">{t('device.authConfigRef')}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      {formData.authMode === 'password' && (
+                        <div className="space-y-1.5">
+                          {fieldLabel(passwordInputId, t('device.password'))}
+                          <Input
+                            id={passwordInputId}
+                            type="password"
+                            value={formData.password}
+                            onChange={(e) =>
+                              setFormData((d) => ({ ...d, password: e.target.value }))
+                            }
+                          />
+                        </div>
+                      )}
+
+                      {formData.authMode === 'key' && (
+                        <>
+                          <div className="space-y-1.5">
+                            {fieldLabel(privateKeyTextareaId, t('device.privateKey'))}
+                            <Textarea
+                              id={privateKeyTextareaId}
+                              value={formData.privateKey}
+                              onChange={(e) =>
+                                setFormData((d) => ({ ...d, privateKey: e.target.value }))
+                              }
+                              className="h-28 font-mono text-xs"
+                              placeholder={t('device.privateKeyPlaceholder')}
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            {fieldLabel(privateKeyPassphraseInputId, t('device.passphrase'))}
+                            <Input
+                              id={privateKeyPassphraseInputId}
+                              type="password"
+                              value={formData.privateKeyPassphrase}
+                              onChange={(e) =>
+                                setFormData((d) => ({
+                                  ...d,
+                                  privateKeyPassphrase: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        </>
+                      )}
+
+                      {formData.authMode === 'configRef' && (
+                        <div className="space-y-1.5">
+                          {fieldLabel(
+                            `${mode}-device-ssh-config-ref`,
+                            t('device.authConfigRef'),
+                            true
+                          )}
+                          <Input
+                            id={`${mode}-device-ssh-config-ref`}
+                            data-testid="device-ssh-config-ref-input"
+                            type="text"
+                            value={formData.sshConfigRef}
+                            onChange={(e) =>
+                              setFormData((d) => ({ ...d, sshConfigRef: e.target.value }))
+                            }
+                            placeholder={t('device.sshConfigRefPlaceholder')}
+                            aria-invalid={attempted && !formData.sshConfigRef.trim()}
+                          />
+                          <p className="text-[11px] text-muted-foreground">
+                            {t('device.sshConfigRefHint')}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="submit"
+                variant="default"
+                data-testid="device-dialog-save"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? t('common.saving') : t('common.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {showProxyManager && (
+        <ProxyManagerDialog
+          proxiesQueryKey={proxiesQueryKey}
+          initialCreating={proxies.length === 0}
+          onProxyCreated={(created: CustomProxy) => {
+            setFormData((d) => ({
+              ...d,
+              proxyMode: 'customProxy',
+              proxyId: created.id,
+            }));
+          }}
+          onClose={() => setShowProxyManager(false)}
+        />
+      )}
+    </>
   );
 }

@@ -28,6 +28,25 @@ describe('classifySshError', () => {
     expect(result.messageKey).toBe('sshError.tmuxUnavailable');
   });
 
+  test('classifies proxy and jump host errors', () => {
+    expect(classifySshError(new Error('proxy_auth_failed: HTTP 407'))).toEqual({
+      type: 'proxy_auth_failed',
+      messageKey: 'sshError.proxyAuthFailed',
+    });
+    expect(classifySshError(new Error('proxy_timeout: timed out'))).toEqual({
+      type: 'proxy_timeout',
+      messageKey: 'sshError.proxyTimeout',
+    });
+    expect(classifySshError(new Error('proxy_connect_failed: refused'))).toEqual({
+      type: 'proxy_connect_failed',
+      messageKey: 'sshError.proxyConnectFailed',
+    });
+    expect(classifySshError(new Error('jump_host_failed: [Bastion] auth failed'))).toEqual({
+      type: 'jump_host_failed',
+      messageKey: 'sshError.jumpHostFailed',
+    });
+  });
+
   test('classifies unknown error with params', () => {
     const result = classifySshError(new Error('some unknown error'));
     expect(result.type).toBe('unknown');

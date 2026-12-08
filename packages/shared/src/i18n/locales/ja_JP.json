@@ -108,7 +108,21 @@
       "localDevice": "ローカルデバイス",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "デバイスを変更",
-      "delete": "削除"
+      "delete": "削除",
+      "proxyMode": "接続経路",
+      "proxyModeNone": "直接接続",
+      "proxyModeJumpDevice": "SSH 踏み台サーバー",
+      "proxyModeCustomProxy": "カスタムプロキシ",
+      "jumpDevice": "踏み台サーバー",
+      "jumpDevicePlaceholder": "既存の SSH デバイスを選択",
+      "jumpDeviceHint": "選択した SSH デバイスのポート転送経由で接続します（多段ジャンプ対応）。",
+      "jumpDeviceEmpty": "利用可能な SSH 踏み台デバイスがありません",
+      "customProxy": "カスタムプロキシ",
+      "customProxyPlaceholder": "カスタムプロキシを選択",
+      "customProxyEmpty": "カスタムプロキシがありません。右のボタンから追加してください",
+      "manageProxies": "プロキシ管理",
+      "badgeViaJump": "経由: {{name}}",
+      "badgeViaProxy": "プロキシ: {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -510,7 +524,11 @@
       "unknown": "接続に失敗しました：{{message}}",
       "reconnecting": "接続が中断されました。{{delay}} 秒後に再接続します（{{attempt}}/{{maxRetries}}）",
       "reconnectFailed": "自動再接続に失敗しました。手動で再試行してください",
-      "reconnected": "デバイスが自動的に再接続されました"
+      "reconnected": "デバイスが自動的に再接続されました",
+      "proxyAuthFailed": "プロキシ認証に失敗しました。ユーザー名とパスワードを確認してください",
+      "proxyTimeout": "プロキシ接続がタイムアウトしました。アドレスとポートを確認してください",
+      "proxyConnectFailed": "プロキシ経由でのトンネル確立に失敗しました。プロキシ設定を確認してください",
+      "jumpHostFailed": "踏み台サーバーへの接続または転送に失敗しました。設定と認証情報を確認してください"
     },
     "deviceStatus": {
       "reconnecting": "再接続中 {{delay}}s",
@@ -610,7 +628,20 @@
       "upgradeVersionRequired": "対象バージョンが必要です。",
       "updateCheckFailed": "npm registry の照会に失敗しました。",
       "terminalShortcutsTooMany": "ショートカットが多すぎます",
-      "terminalShortcutInvalid": "ショートカット設定が不正です"
+      "terminalShortcutInvalid": "ショートカット設定が不正です",
+      "proxyNameRequired": "プロキシ名は必須です",
+      "proxyTypeInvalid": "プロキシ種別は socks5 または http である必要があります",
+      "proxyHostRequired": "プロキシホストは必須です",
+      "proxyPortInvalid": "プロキシポートは 1〜65535 の整数で指定してください",
+      "proxyNotFound": "カスタムプロキシが見つかりません",
+      "proxyInUse": "このプロキシは次のデバイスで使用中のため削除できません: {{devices}}",
+      "proxyModeInvalid": "無効な接続経路モードです",
+      "jumpDeviceRequired": "有効な SSH 踏み台サーバーを選択してください",
+      "jumpDeviceSelf": "デバイス自身を踏み台サーバーには設定できません",
+      "jumpDeviceInvalid": "指定された踏み台サーバーが存在しないか、SSH デバイスではありません",
+      "jumpDeviceCycle": "踏み台サーバーの経路に循環参照があります",
+      "jumpDeviceTooDeep": "踏み台サーバーの経路は最大 {{max}} 段までです",
+      "jumpDeviceInUse": "このデバイスは次のデバイスの踏み台サーバーとして使用中のため削除できません: {{devices}}"
     },
     "notification": {
       "clickToJump": "対応するペインにジャンプ",
@@ -923,7 +954,12 @@
       "hostRequired": "SSH デバイスにはホストアドレスが必要です",
       "portRequired": "SSH デバイスには有効なポートが必要です",
       "usernameRequired": "SSH デバイスにはユーザー名が必要です",
-      "sshConfigRequired": "SSH デバイスには ssh config のパスが必要です"
+      "sshConfigRequired": "SSH デバイスには ssh config のパスが必要です",
+      "jumpDeviceRequired": "SSH 踏み台サーバーを選択してください",
+      "proxyRequired": "カスタムプロキシを選択してください",
+      "proxyNameRequired": "プロキシ名は必須です",
+      "proxyHostRequired": "プロキシホストは必須です",
+      "proxyPortRequired": "プロキシポートは 1〜65535 の間で指定してください"
     },
     "files": {
       "title": "ファイル",
@@ -1005,6 +1041,35 @@
       "binary": "バイナリファイルはプレビューできません",
       "download": "ダウンロード",
       "openRaw": "元ファイルを開く"
+    },
+    "proxy": {
+      "title": "カスタムプロキシ管理",
+      "description": "SSH デバイスや踏み台サーバーで再利用できる SOCKS5 / HTTP プロキシを管理します",
+      "add": "プロキシを追加",
+      "edit": "プロキシを編集",
+      "empty": "カスタムプロキシはまだ設定されていません",
+      "name": "名前",
+      "namePlaceholder": "例: 社内 SOCKS5 プロキシ",
+      "type": "プロトコル",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "ホスト",
+      "hostPlaceholder": "127.0.0.1 または proxy.example.com",
+      "port": "ポート",
+      "username": "ユーザー名（任意）",
+      "usernamePlaceholder": "認証不要の場合は空欄",
+      "password": "パスワード（任意）",
+      "passwordPlaceholderEdit": "空欄の場合は現在のパスワードを維持",
+      "clearPassword": "保存済みパスワードを削除",
+      "hasAuth": "認証あり",
+      "deleteConfirm": "このプロキシを削除しますか？",
+      "deleteDescription": "プロキシ「{{name}}」を完全に削除します。この操作は取り消せません。",
+      "createFailed": "プロキシの作成に失敗しました",
+      "updateFailed": "プロキシの更新に失敗しました",
+      "deleteFailed": "プロキシの削除に失敗しました",
+      "loadFailed": "プロキシ一覧の読み込みに失敗しました",
+      "testFailed": "プロキシ接続テストに失敗しました",
+      "testSuccess": "プロキシに接続できました"
     }
   }
 }

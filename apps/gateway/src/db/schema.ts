@@ -74,6 +74,22 @@ export const terminalShortcutSettings = sqliteTable(
   (table) => [check('terminal_shortcut_settings_singleton_check', sql`${table.id} = 1`)]
 );
 
+export const proxies = sqliteTable(
+  'proxies',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    host: text('host').notNull(),
+    port: integer('port').notNull(),
+    username: text('username'),
+    passwordEnc: text('password_enc'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [check('proxies_type_check', sql`${table.type} in ('socks5', 'http')`)]
+);
+
 export const devices = sqliteTable(
   'devices',
   {
@@ -90,6 +106,9 @@ export const devices = sqliteTable(
     privateKeyEnc: text('private_key_enc'),
     privateKeyPassphraseEnc: text('private_key_passphrase_enc'),
     defaultWorkingDir: text('default_working_dir'),
+    proxyMode: text('proxy_mode').notNull().default('none'),
+    jumpDeviceId: text('jump_device_id'),
+    proxyId: text('proxy_id'),
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -99,6 +118,10 @@ export const devices = sqliteTable(
     check(
       'devices_auth_mode_check',
       sql`${table.authMode} in ('password', 'key', 'agent', 'configRef', 'auto')`
+    ),
+    check(
+      'devices_proxy_mode_check',
+      sql`${table.proxyMode} in ('none', 'jumpDevice', 'customProxy')`
     ),
   ]
 );

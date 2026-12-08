@@ -14,18 +14,35 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@tmex/ui/dropdown-menu';
-import { Globe, Monitor, MoreHorizontal, Pencil, Trash2, Zap } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Globe,
+  Monitor,
+  MoreHorizontal,
+  Network,
+  Pencil,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { DeviceStatusBadge } from '../device-status-badge';
 
 export interface DeviceCardProps {
   device: Device;
+  jumpDeviceName?: string;
+  proxyName?: string;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-export function DeviceCard({ device, onEdit, onDelete }: DeviceCardProps) {
+export function DeviceCard({
+  device,
+  jumpDeviceName,
+  proxyName,
+  onEdit,
+  onDelete,
+}: DeviceCardProps) {
   const { t } = useTranslation();
   const runtime = useRuntime();
 
@@ -39,7 +56,11 @@ export function DeviceCard({ device, onEdit, onDelete }: DeviceCardProps) {
   const testConnection = useMutation({
     mutationFn: () => testDeviceConnection(device.id, t('common.error'), runtime.apiClient),
     onSuccess: (payload) => {
-      toast.success(payload.message ?? t('common.success'));
+      if (payload.success) {
+        toast.success(payload.message ?? t('common.success'));
+      } else {
+        toast.error(payload.message ?? payload.rawMessage ?? t('common.error'));
+      }
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : t('common.error'));
@@ -118,6 +139,26 @@ export function DeviceCard({ device, onEdit, onDelete }: DeviceCardProps) {
           {device.session && (
             <Badge variant="outline" className="text-[11px] font-normal">
               {device.session}
+            </Badge>
+          )}
+          {device.type === 'ssh' && device.proxyMode === 'jumpDevice' && jumpDeviceName && (
+            <Badge
+              variant="secondary"
+              data-testid={`device-card-jump-badge-${device.id}`}
+              className="gap-1 text-[11px] font-normal"
+            >
+              <ArrowRightLeft className="h-3 w-3" />
+              {t('device.badgeViaJump', { name: jumpDeviceName })}
+            </Badge>
+          )}
+          {device.type === 'ssh' && device.proxyMode === 'customProxy' && proxyName && (
+            <Badge
+              variant="secondary"
+              data-testid={`device-card-proxy-badge-${device.id}`}
+              className="gap-1 text-[11px] font-normal"
+            >
+              <Network className="h-3 w-3" />
+              {t('device.badgeViaProxy', { name: proxyName })}
             </Badge>
           )}
           <DeviceStatusBadge deviceId={device.id} />

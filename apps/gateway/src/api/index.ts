@@ -21,6 +21,7 @@ import { config } from '../config';
 import { runtimeController } from '../control/runtime';
 import { decrypt, encrypt } from '../crypto';
 import {
+  type UpdateDevicePatch,
   approveTelegramChat,
   approveWeixinUser,
   createDevice,
@@ -37,6 +38,9 @@ import {
   getAllWebhookEndpoints,
   getDeviceById,
   getDeviceRuntimeStatus,
+  getDevicesByJumpDeviceId,
+  getDownstreamDeviceIds,
+  getProxyById,
   getSiteSettings,
   getTelegramBotById,
   getTelegramBotsWithStats,
@@ -57,12 +61,18 @@ import { connectionAlertNotifier } from '../push/connection-alerts';
 import { pushSupervisor } from '../push/supervisor';
 import { broadcastSettingsUpdate } from '../settings/broadcaster';
 import { telegramService } from '../telegram/service';
+import {
+  DeviceProxyValidationError,
+  MAX_SSH_JUMP_HOPS,
+  validateDeviceProxyConfig,
+} from '../tmux-client/ssh-chain';
 import { weixinService } from '../weixin/service';
 import { handleAgentApiRequest } from './agent';
 import { handleCapabilitiesApiRequest } from './capabilities';
 import { handleFilesApiRequest } from './files';
 import { createGatewayOwnerProof } from './gateway-ownership';
 import { handleLlmApiRequest } from './llm';
+import { handleProxiesApiRequest } from './proxies';
 import { normalizeTerminalShortcutsInput } from './terminal-shortcuts';
 import { handleDeviceTestConnection } from './test-connection';
 import { handleThemeApiRequest } from './theme';
@@ -71,7 +81,26 @@ import { handleTmuxTreeApiRequest } from './tmux-tree';
 import { handleTreeOrderApiRequest } from './tree-order';
 import { handleWatchApiRequest } from './watch';
 
-function shouldReconnectPushSupervisor(existing: Device, updates: Partial<Device>): boolean {
+function translateDeviceProxyValidationError(err: DeviceProxyValidationError): string {
+  switch (err.code) {
+    case 'proxy_mode_invalid':
+      return t('apiError.proxyModeInvalid');
+    case 'proxy_not_found':
+      return t('apiError.proxyNotFound');
+    case 'jump_device_required':
+      return t('apiError.jumpDeviceRequired');
+    case 'jump_device_self':
+      return t('apiError.jumpDeviceSelf');
+    case 'jump_device_invalid':
+      return t('apiError.jumpDeviceInvalid');
+    case 'jump_device_cycle':
+      return t('apiError.jumpDeviceCycle');
+    case 'jump_device_too_deep':
+      return t('apiError.jumpDeviceTooDeep', { max: MAX_SSH_JUMP_HOPS });
+  }
+}
+
+function shouldReconnectPushSupervisor(existing: Device, updates: UpdateDevicePatch): boolean {
   if (updates.type !== undefined && updates.type !== existing.type) return true;
   if (updates.host !== undefined && updates.host !== existing.host) return true;
   if (updates.port !== undefined && updates.port !== existing.port) return true;
@@ -83,6 +112,15 @@ function shouldReconnectPushSupervisor(existing: Device, updates: Partial<Device
   if (updates.passwordEnc !== undefined) return true;
   if (updates.privateKeyEnc !== undefined) return true;
   if (updates.privateKeyPassphraseEnc !== undefined) return true;
+  if (updates.proxyMode !== undefined && updates.proxyMode !== (existing.proxyMode ?? 'none'))
+    return true;
+  if (
+    updates.jumpDeviceId !== undefined &&
+    (updates.jumpDeviceId || undefined) !== existing.jumpDeviceId
+  )
+    return true;
+  if (updates.proxyId !== undefined && (updates.proxyId || undefined) !== existing.proxyId)
+    return true;
 
   return false;
 }
@@ -208,6 +246,13 @@ export function handleApiRequest(
     const capabilitiesResponse = handleCapabilitiesApiRequest(req, path);
     if (capabilitiesResponse) {
       return capabilitiesResponse;
+    }
+  }
+
+  if (path === '/api/proxies' || path.startsWith('/api/proxies/')) {
+    const proxiesResponse = handleProxiesApiRequest(req, path);
+    if (proxiesResponse) {
+      return proxiesResponse;
     }
   }
 
@@ -462,6 +507,24 @@ async function handleCreateDevice(req: Request): Promise<Response> {
     return json({ error: t('apiError.sshRequiresHost') }, 400);
   }
 
+  let proxyConfig: ReturnType<typeof validateDeviceProxyConfig>;
+  try {
+    proxyConfig = validateDeviceProxyConfig(
+      {
+        deviceType: body.type,
+        proxyMode: body.proxyMode,
+        jumpDeviceId: body.jumpDeviceId,
+        proxyId: body.proxyId,
+      },
+      { getDevice: getDeviceById, getProxy: getProxyById }
+    );
+  } catch (err) {
+    if (err instanceof DeviceProxyValidationError) {
+      return json({ error: translateDeviceProxyValidationError(err) }, 400);
+    }
+    throw err;
+  }
+
   const now = new Date().toISOString();
   const device: Device = {
     id: uuidv4(),
@@ -479,6 +542,9 @@ async function handleCreateDevice(req: Request): Promise<Response> {
     privateKeyPassphraseEnc: body.privateKeyPassphrase
       ? await encrypt(body.privateKeyPassphrase)
       : undefined,
+    proxyMode: proxyConfig.proxyMode,
+    jumpDeviceId: proxyConfig.jumpDeviceId,
+    proxyId: proxyConfig.proxyId,
     // 实际 sort_order 由 createDevice 计算（排到末尾），此处占位
     sortOrder: 0,
     createdAt: now,
@@ -499,7 +565,7 @@ async function handleUpdateDevice(req: Request, id: string): Promise<Response> {
   }
 
   const body = (await req.json()) as UpdateDeviceRequest;
-  const updates: Partial<Device> = {};
+  const updates: UpdateDevicePatch = {};
 
   if (body.name !== undefined) updates.name = body.name;
   if (body.host !== undefined) updates.host = body.host;
@@ -516,11 +582,47 @@ async function handleUpdateDevice(req: Request, id: string): Promise<Response> {
     updates.privateKeyPassphraseEnc = await encrypt(body.privateKeyPassphrase);
   }
 
+  if (
+    body.proxyMode !== undefined ||
+    body.jumpDeviceId !== undefined ||
+    body.proxyId !== undefined
+  ) {
+    const nextProxyMode = body.proxyMode ?? existing.proxyMode ?? 'none';
+    const nextJumpDeviceId =
+      body.jumpDeviceId !== undefined ? body.jumpDeviceId : existing.jumpDeviceId;
+    const nextProxyId = body.proxyId !== undefined ? body.proxyId : existing.proxyId;
+
+    try {
+      const normalized = validateDeviceProxyConfig(
+        {
+          deviceId: id,
+          deviceType: existing.type,
+          proxyMode: nextProxyMode,
+          jumpDeviceId: nextJumpDeviceId,
+          proxyId: nextProxyId,
+        },
+        { getDevice: getDeviceById, getProxy: getProxyById }
+      );
+      updates.proxyMode = normalized.proxyMode;
+      updates.jumpDeviceId = normalized.jumpDeviceId ?? null;
+      updates.proxyId = normalized.proxyId ?? null;
+    } catch (err) {
+      if (err instanceof DeviceProxyValidationError) {
+        return json({ error: translateDeviceProxyValidationError(err) }, 400);
+      }
+      throw err;
+    }
+  }
+
   updateDevice(id, updates);
   broadcastSettingsUpdate('devices');
 
   if (shouldReconnectPushSupervisor(existing, updates)) {
-    await pushSupervisor.reconnect(id);
+    const downstreamIds = getDownstreamDeviceIds({ jumpDeviceId: id });
+    await Promise.all([
+      pushSupervisor.reconnect(id),
+      ...downstreamIds.map((depId) => pushSupervisor.reconnect(depId)),
+    ]);
   } else if (
     updates.defaultWorkingDir !== undefined &&
     updates.defaultWorkingDir !== existing.defaultWorkingDir
@@ -547,6 +649,12 @@ async function handleDeleteDevice(id: string): Promise<Response> {
   const existing = getDeviceById(id);
   if (!existing) {
     return json({ error: t('apiError.deviceNotFound') }, 404);
+  }
+
+  const dependents = getDevicesByJumpDeviceId(id);
+  if (dependents.length > 0) {
+    const names = dependents.map((d) => d.name).join('、');
+    return json({ error: t('apiError.jumpDeviceInUse', { devices: names }) }, 409);
   }
 
   deleteDevice(id);

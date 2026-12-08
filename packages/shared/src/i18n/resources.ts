@@ -114,7 +114,21 @@ export const I18N_RESOURCES = {
       "localDevice": "Local Device",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "Modify Device",
-      "delete": "Delete"
+      "delete": "Delete",
+      "proxyMode": "Connection Path",
+      "proxyModeNone": "Direct",
+      "proxyModeJumpDevice": "SSH Jump Host",
+      "proxyModeCustomProxy": "Custom Proxy",
+      "jumpDevice": "Jump Host",
+      "jumpDevicePlaceholder": "Select an existing SSH device",
+      "jumpDeviceHint": "Forwards traffic through the selected SSH device. Supports chained multi-hop setups.",
+      "jumpDeviceEmpty": "No available SSH jump devices",
+      "customProxy": "Custom Proxy",
+      "customProxyPlaceholder": "Select a custom proxy",
+      "customProxyEmpty": "No custom proxies yet — click the button to add one",
+      "manageProxies": "Proxies",
+      "badgeViaJump": "via {{name}}",
+      "badgeViaProxy": "proxy {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -516,7 +530,11 @@ export const I18N_RESOURCES = {
       "unknown": "Connection failed: {{message}}",
       "reconnecting": "Connection interrupted, reconnecting in {{delay}} seconds ({{attempt}}/{{maxRetries}})",
       "reconnectFailed": "Auto-reconnect failed, please retry manually",
-      "reconnected": "Device reconnected automatically"
+      "reconnected": "Device reconnected automatically",
+      "proxyAuthFailed": "Proxy authentication failed: check proxy username and password",
+      "proxyTimeout": "Proxy connection timed out: check proxy host and port",
+      "proxyConnectFailed": "Proxy connection failed: unable to establish tunnel through proxy",
+      "jumpHostFailed": "Jump host connection failed: check jump host connectivity, auth, and forwarding permissions"
     },
     "deviceStatus": {
       "reconnecting": "Reconnecting {{delay}}s",
@@ -616,7 +634,20 @@ export const I18N_RESOURCES = {
       "upgradeVersionRequired": "Target version is required.",
       "updateCheckFailed": "Failed to query the npm registry.",
       "terminalShortcutsTooMany": "Too many shortcuts",
-      "terminalShortcutInvalid": "Invalid shortcut configuration"
+      "terminalShortcutInvalid": "Invalid shortcut configuration",
+      "proxyNameRequired": "Proxy name is required",
+      "proxyTypeInvalid": "Proxy type must be socks5 or http",
+      "proxyHostRequired": "Proxy host is required",
+      "proxyPortInvalid": "Proxy port must be an integer between 1 and 65535",
+      "proxyNotFound": "Custom proxy not found",
+      "proxyInUse": "Proxy is currently used by devices: {{devices}}",
+      "proxyModeInvalid": "Invalid connection path mode",
+      "jumpDeviceRequired": "Please select a valid SSH jump host",
+      "jumpDeviceSelf": "Device cannot use itself as a jump host",
+      "jumpDeviceInvalid": "Selected jump host does not exist or is not an SSH device",
+      "jumpDeviceCycle": "Jump host chain contains a cycle",
+      "jumpDeviceTooDeep": "Jump host chain cannot exceed {{max}} hops",
+      "jumpDeviceInUse": "Device is currently used as a jump host by: {{devices}}"
     },
     "notification": {
       "clickToJump": "Click to jump to corresponding pane",
@@ -929,7 +960,12 @@ export const I18N_RESOURCES = {
       "hostRequired": "Host is required for SSH devices",
       "portRequired": "A valid port is required for SSH devices",
       "usernameRequired": "Username is required for SSH devices",
-      "sshConfigRequired": "SSH config path is required for SSH devices"
+      "sshConfigRequired": "SSH config path is required for SSH devices",
+      "jumpDeviceRequired": "Please select an SSH jump host",
+      "proxyRequired": "Please select a custom proxy",
+      "proxyNameRequired": "Proxy name is required",
+      "proxyHostRequired": "Proxy host is required",
+      "proxyPortRequired": "Proxy port must be between 1 and 65535"
     },
     "files": {
       "title": "Files",
@@ -1011,6 +1047,35 @@ export const I18N_RESOURCES = {
       "binary": "Binary file cannot be previewed",
       "download": "Download",
       "openRaw": "Open raw"
+    },
+    "proxy": {
+      "title": "Custom Proxies",
+      "description": "Manage reusable SOCKS5 / HTTP proxies for SSH devices and jump hosts",
+      "add": "Add Proxy",
+      "edit": "Edit Proxy",
+      "empty": "No custom proxies configured yet",
+      "name": "Name",
+      "namePlaceholder": "e.g. Office SOCKS5",
+      "type": "Protocol",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "Host",
+      "hostPlaceholder": "127.0.0.1 or proxy.example.com",
+      "port": "Port",
+      "username": "Username (optional)",
+      "usernamePlaceholder": "Leave empty for no auth",
+      "password": "Password (optional)",
+      "passwordPlaceholderEdit": "Leave empty to keep current password",
+      "clearPassword": "Clear saved password",
+      "hasAuth": "Auth",
+      "deleteConfirm": "Delete this proxy?",
+      "deleteDescription": "Proxy \"{{name}}\" will be permanently removed. This cannot be undone.",
+      "createFailed": "Failed to create proxy",
+      "updateFailed": "Failed to update proxy",
+      "deleteFailed": "Failed to delete proxy",
+      "loadFailed": "Failed to load proxies",
+      "testFailed": "Proxy connection test failed",
+      "testSuccess": "Proxy is reachable"
     }
   }
 } as const,
@@ -1124,7 +1189,21 @@ export const I18N_RESOURCES = {
       "localDevice": "本地设备",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "修改设备",
-      "delete": "删除"
+      "delete": "删除",
+      "proxyMode": "连接路径",
+      "proxyModeNone": "直连",
+      "proxyModeJumpDevice": "SSH 跳板机",
+      "proxyModeCustomProxy": "自定义代理",
+      "jumpDevice": "跳板机设备",
+      "jumpDevicePlaceholder": "选择已有 SSH 设备作为跳板机",
+      "jumpDeviceHint": "通过所选 SSH 设备端口转发连接目标服务器，支持多级跳板组合。",
+      "jumpDeviceEmpty": "暂无可用的 SSH 跳板机设备",
+      "customProxy": "自定义代理",
+      "customProxyPlaceholder": "选择自定义代理",
+      "customProxyEmpty": "暂无自定义代理，点击右侧按钮添加",
+      "manageProxies": "代理管理",
+      "badgeViaJump": "经由 {{name}}",
+      "badgeViaProxy": "代理 {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -1526,7 +1605,11 @@ export const I18N_RESOURCES = {
       "unknown": "连接失败：{{message}}",
       "reconnecting": "连接中断，{{delay}} 秒后自动重连（{{attempt}}/{{maxRetries}}）",
       "reconnectFailed": "自动重连失败，请手动重试",
-      "reconnected": "设备已自动重连"
+      "reconnected": "设备已自动重连",
+      "proxyAuthFailed": "代理认证失败：请检查自定义代理的用户名和密码",
+      "proxyTimeout": "代理连接超时：无法连接代理服务器，请检查代理地址与端口",
+      "proxyConnectFailed": "代理连接失败：无法通过代理建立隧道，请检查代理配置与目标可达性",
+      "jumpHostFailed": "跳板机连接失败：请检查跳板机连通性、认证信息及转发权限"
     },
     "deviceStatus": {
       "reconnecting": "重连中 {{delay}}s",
@@ -1626,7 +1709,20 @@ export const I18N_RESOURCES = {
       "upgradeVersionRequired": "缺少目标版本号。",
       "updateCheckFailed": "查询 npm registry 失败。",
       "terminalShortcutsTooMany": "快捷键数量过多",
-      "terminalShortcutInvalid": "快捷键配置不合法"
+      "terminalShortcutInvalid": "快捷键配置不合法",
+      "proxyNameRequired": "代理名称不能为空",
+      "proxyTypeInvalid": "代理类型必须是 socks5 或 http",
+      "proxyHostRequired": "代理主机不能为空",
+      "proxyPortInvalid": "代理端口必须是 1-65535 的整数",
+      "proxyNotFound": "自定义代理不存在",
+      "proxyInUse": "该代理正被以下设备使用，无法删除：{{devices}}",
+      "proxyModeInvalid": "无效的连接路径模式",
+      "jumpDeviceRequired": "请选择有效的 SSH 跳板机",
+      "jumpDeviceSelf": "不能将设备自身设为跳板机",
+      "jumpDeviceInvalid": "所选跳板机不存在或不是 SSH 设备",
+      "jumpDeviceCycle": "跳板机链路存在循环引用，请重新选择",
+      "jumpDeviceTooDeep": "跳板机链路不能超过 {{max}} 跳",
+      "jumpDeviceInUse": "该设备正被以下设备作为跳板机使用，无法删除：{{devices}}"
     },
     "notification": {
       "clickToJump": "点击跳转到对应 Pane",
@@ -1939,7 +2035,12 @@ export const I18N_RESOURCES = {
       "hostRequired": "SSH 设备需要填写主机地址",
       "portRequired": "SSH 设备需要填写有效端口",
       "usernameRequired": "SSH 设备需要填写用户名",
-      "sshConfigRequired": "SSH 设备需要填写 ssh config 路径"
+      "sshConfigRequired": "SSH 设备需要填写 ssh config 路径",
+      "jumpDeviceRequired": "请选择 SSH 跳板机",
+      "proxyRequired": "请选择自定义代理",
+      "proxyNameRequired": "代理名称为必填项",
+      "proxyHostRequired": "代理主机为必填项",
+      "proxyPortRequired": "代理端口需在 1–65535 之间"
     },
     "files": {
       "title": "文件",
@@ -2021,6 +2122,35 @@ export const I18N_RESOURCES = {
       "binary": "二进制文件无法预览",
       "download": "下载",
       "openRaw": "打开原始文件"
+    },
+    "proxy": {
+      "title": "自定义代理管理",
+      "description": "管理可复用的 SOCKS5 / HTTP 代理，供 SSH 设备或跳板机选用",
+      "add": "添加代理",
+      "edit": "编辑代理",
+      "empty": "尚未配置自定义代理",
+      "name": "代理名称",
+      "namePlaceholder": "例如：公司 SOCKS5 代理",
+      "type": "协议类型",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "代理主机",
+      "hostPlaceholder": "127.0.0.1 或 proxy.example.com",
+      "port": "端口",
+      "username": "用户名（可选）",
+      "usernamePlaceholder": "留空表示无认证",
+      "password": "密码（可选）",
+      "passwordPlaceholderEdit": "留空保持原密码不变",
+      "clearPassword": "清除已保存的密码",
+      "hasAuth": "账密认证",
+      "deleteConfirm": "删除此代理？",
+      "deleteDescription": "代理 \"{{name}}\" 将被永久移除，此操作无法撤销。",
+      "createFailed": "创建代理失败",
+      "updateFailed": "更新代理失败",
+      "deleteFailed": "删除代理失败",
+      "loadFailed": "加载代理列表失败",
+      "testFailed": "代理连接测试失败",
+      "testSuccess": "代理连接可用"
     }
   }
 } as const,
@@ -2134,7 +2264,21 @@ export const I18N_RESOURCES = {
       "localDevice": "ローカルデバイス",
       "subtitle": "{{username}}@{{host}}:{{port}}",
       "modify": "デバイスを変更",
-      "delete": "削除"
+      "delete": "削除",
+      "proxyMode": "接続経路",
+      "proxyModeNone": "直接接続",
+      "proxyModeJumpDevice": "SSH 踏み台サーバー",
+      "proxyModeCustomProxy": "カスタムプロキシ",
+      "jumpDevice": "踏み台サーバー",
+      "jumpDevicePlaceholder": "既存の SSH デバイスを選択",
+      "jumpDeviceHint": "選択した SSH デバイスのポート転送経由で接続します（多段ジャンプ対応）。",
+      "jumpDeviceEmpty": "利用可能な SSH 踏み台デバイスがありません",
+      "customProxy": "カスタムプロキシ",
+      "customProxyPlaceholder": "カスタムプロキシを選択",
+      "customProxyEmpty": "カスタムプロキシがありません。右のボタンから追加してください",
+      "manageProxies": "プロキシ管理",
+      "badgeViaJump": "経由: {{name}}",
+      "badgeViaProxy": "プロキシ: {{name}}"
     },
     "terminal": {
       "keyboardBehavior": {
@@ -2536,7 +2680,11 @@ export const I18N_RESOURCES = {
       "unknown": "接続に失敗しました：{{message}}",
       "reconnecting": "接続が中断されました。{{delay}} 秒後に再接続します（{{attempt}}/{{maxRetries}}）",
       "reconnectFailed": "自動再接続に失敗しました。手動で再試行してください",
-      "reconnected": "デバイスが自動的に再接続されました"
+      "reconnected": "デバイスが自動的に再接続されました",
+      "proxyAuthFailed": "プロキシ認証に失敗しました。ユーザー名とパスワードを確認してください",
+      "proxyTimeout": "プロキシ接続がタイムアウトしました。アドレスとポートを確認してください",
+      "proxyConnectFailed": "プロキシ経由でのトンネル確立に失敗しました。プロキシ設定を確認してください",
+      "jumpHostFailed": "踏み台サーバーへの接続または転送に失敗しました。設定と認証情報を確認してください"
     },
     "deviceStatus": {
       "reconnecting": "再接続中 {{delay}}s",
@@ -2636,7 +2784,20 @@ export const I18N_RESOURCES = {
       "upgradeVersionRequired": "対象バージョンが必要です。",
       "updateCheckFailed": "npm registry の照会に失敗しました。",
       "terminalShortcutsTooMany": "ショートカットが多すぎます",
-      "terminalShortcutInvalid": "ショートカット設定が不正です"
+      "terminalShortcutInvalid": "ショートカット設定が不正です",
+      "proxyNameRequired": "プロキシ名は必須です",
+      "proxyTypeInvalid": "プロキシ種別は socks5 または http である必要があります",
+      "proxyHostRequired": "プロキシホストは必須です",
+      "proxyPortInvalid": "プロキシポートは 1〜65535 の整数で指定してください",
+      "proxyNotFound": "カスタムプロキシが見つかりません",
+      "proxyInUse": "このプロキシは次のデバイスで使用中のため削除できません: {{devices}}",
+      "proxyModeInvalid": "無効な接続経路モードです",
+      "jumpDeviceRequired": "有効な SSH 踏み台サーバーを選択してください",
+      "jumpDeviceSelf": "デバイス自身を踏み台サーバーには設定できません",
+      "jumpDeviceInvalid": "指定された踏み台サーバーが存在しないか、SSH デバイスではありません",
+      "jumpDeviceCycle": "踏み台サーバーの経路に循環参照があります",
+      "jumpDeviceTooDeep": "踏み台サーバーの経路は最大 {{max}} 段までです",
+      "jumpDeviceInUse": "このデバイスは次のデバイスの踏み台サーバーとして使用中のため削除できません: {{devices}}"
     },
     "notification": {
       "clickToJump": "対応するペインにジャンプ",
@@ -2949,7 +3110,12 @@ export const I18N_RESOURCES = {
       "hostRequired": "SSH デバイスにはホストアドレスが必要です",
       "portRequired": "SSH デバイスには有効なポートが必要です",
       "usernameRequired": "SSH デバイスにはユーザー名が必要です",
-      "sshConfigRequired": "SSH デバイスには ssh config のパスが必要です"
+      "sshConfigRequired": "SSH デバイスには ssh config のパスが必要です",
+      "jumpDeviceRequired": "SSH 踏み台サーバーを選択してください",
+      "proxyRequired": "カスタムプロキシを選択してください",
+      "proxyNameRequired": "プロキシ名は必須です",
+      "proxyHostRequired": "プロキシホストは必須です",
+      "proxyPortRequired": "プロキシポートは 1〜65535 の間で指定してください"
     },
     "files": {
       "title": "ファイル",
@@ -3031,6 +3197,35 @@ export const I18N_RESOURCES = {
       "binary": "バイナリファイルはプレビューできません",
       "download": "ダウンロード",
       "openRaw": "元ファイルを開く"
+    },
+    "proxy": {
+      "title": "カスタムプロキシ管理",
+      "description": "SSH デバイスや踏み台サーバーで再利用できる SOCKS5 / HTTP プロキシを管理します",
+      "add": "プロキシを追加",
+      "edit": "プロキシを編集",
+      "empty": "カスタムプロキシはまだ設定されていません",
+      "name": "名前",
+      "namePlaceholder": "例: 社内 SOCKS5 プロキシ",
+      "type": "プロトコル",
+      "typeSocks5": "SOCKS5",
+      "typeHttp": "HTTP CONNECT",
+      "host": "ホスト",
+      "hostPlaceholder": "127.0.0.1 または proxy.example.com",
+      "port": "ポート",
+      "username": "ユーザー名（任意）",
+      "usernamePlaceholder": "認証不要の場合は空欄",
+      "password": "パスワード（任意）",
+      "passwordPlaceholderEdit": "空欄の場合は現在のパスワードを維持",
+      "clearPassword": "保存済みパスワードを削除",
+      "hasAuth": "認証あり",
+      "deleteConfirm": "このプロキシを削除しますか？",
+      "deleteDescription": "プロキシ「{{name}}」を完全に削除します。この操作は取り消せません。",
+      "createFailed": "プロキシの作成に失敗しました",
+      "updateFailed": "プロキシの更新に失敗しました",
+      "deleteFailed": "プロキシの削除に失敗しました",
+      "loadFailed": "プロキシ一覧の読み込みに失敗しました",
+      "testFailed": "プロキシ接続テストに失敗しました",
+      "testSuccess": "プロキシに接続できました"
     }
   }
 } as const

@@ -1,12 +1,15 @@
 import type { Database } from 'bun:sqlite';
 import { hostname } from 'node:os';
 import {
+  type CustomProxy,
   DEFAULT_LOCALE,
   DEFAULT_TERMINAL_SHORTCUTS,
   type Device,
+  type DeviceProxyMode,
   type DeviceRuntimeStatus,
   type EventType,
   type LocaleCode,
+  type ProxyType,
   type SiteSettings,
   type TelegramBotChat,
   type TelegramBotConfig,
@@ -31,6 +34,7 @@ import {
   deviceTreeOrder,
   devices,
   gatewayKv,
+  proxies,
   siteSettings,
   telegramBotChats,
   telegramBots,
@@ -58,12 +62,37 @@ export interface WeixinAccountConfigRecord extends WeixinAccountConfig {
   syncBuf: string | null;
 }
 
+export interface CustomProxyRecord extends CustomProxy {
+  passwordEnc?: string;
+}
+
 function optional<T>(value: T | null | undefined): T | undefined {
   return value ?? undefined;
 }
 
 function normalizeLocale(value: string | null | undefined): LocaleCode {
   return value === 'zh_CN' ? 'zh_CN' : DEFAULT_LOCALE;
+}
+
+function toProxy(row: typeof proxies.$inferSelect): CustomProxy {
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type as ProxyType,
+    host: row.host,
+    port: row.port,
+    username: optional(row.username),
+    hasPassword: Boolean(row.passwordEnc),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toProxyRecord(row: typeof proxies.$inferSelect): CustomProxyRecord {
+  return {
+    ...toProxy(row),
+    passwordEnc: optional(row.passwordEnc),
+  };
 }
 
 function toDevice(row: typeof devices.$inferSelect): Device {
@@ -81,6 +110,9 @@ function toDevice(row: typeof devices.$inferSelect): Device {
     privateKeyEnc: optional(row.privateKeyEnc),
     privateKeyPassphraseEnc: optional(row.privateKeyPassphraseEnc),
     defaultWorkingDir: optional(row.defaultWorkingDir),
+    proxyMode: (row.proxyMode as DeviceProxyMode) ?? 'none',
+    jumpDeviceId: optional(row.jumpDeviceId),
+    proxyId: optional(row.proxyId),
     sortOrder: row.sortOrder,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -288,6 +320,9 @@ export function createDevice(device: Device): void {
         privateKeyEnc: device.privateKeyEnc ?? null,
         privateKeyPassphraseEnc: device.privateKeyPassphraseEnc ?? null,
         defaultWorkingDir: device.defaultWorkingDir ?? null,
+        proxyMode: device.proxyMode ?? 'none',
+        jumpDeviceId: device.jumpDeviceId ?? null,
+        proxyId: device.proxyId ?? null,
         sortOrder: nextSortOrder,
         createdAt: device.createdAt,
         updatedAt: device.updatedAt,
@@ -338,7 +373,12 @@ export function reorderDevices(orderedIds: string[]): void {
   });
 }
 
-export function updateDevice(id: string, updates: Partial<Device>): void {
+export type UpdateDevicePatch = Omit<Partial<Device>, 'jumpDeviceId' | 'proxyId'> & {
+  jumpDeviceId?: string | null;
+  proxyId?: string | null;
+};
+
+export function updateDevice(id: string, updates: UpdateDevicePatch): void {
   const orm = getOrmDb();
   const setValues: Partial<typeof devices.$inferInsert> = {
     updatedAt: new Date().toISOString(),
@@ -377,6 +417,15 @@ export function updateDevice(id: string, updates: Partial<Device>): void {
   if (updates.defaultWorkingDir !== undefined) {
     setValues.defaultWorkingDir = updates.defaultWorkingDir || null;
   }
+  if (updates.proxyMode !== undefined) {
+    setValues.proxyMode = updates.proxyMode;
+  }
+  if (updates.jumpDeviceId !== undefined) {
+    setValues.jumpDeviceId = updates.jumpDeviceId || null;
+  }
+  if (updates.proxyId !== undefined) {
+    setValues.proxyId = updates.proxyId || null;
+  }
 
   orm.update(devices).set(setValues).where(eq(devices.id, id)).run();
 }
@@ -384,6 +433,155 @@ export function updateDevice(id: string, updates: Partial<Device>): void {
 export function deleteDevice(id: string): void {
   const orm = getOrmDb();
   orm.delete(devices).where(eq(devices.id, id)).run();
+}
+
+export function getDevicesByJumpDeviceId(jumpDeviceId: string): Device[] {
+  const orm = getOrmDb();
+  return orm
+    .select()
+    .from(devices)
+    .where(and(eq(devices.proxyMode, 'jumpDevice'), eq(devices.jumpDeviceId, jumpDeviceId)))
+    .all()
+    .map(toDevice);
+}
+
+export function getDevicesByProxyId(proxyId: string): Device[] {
+  const orm = getOrmDb();
+  return orm
+    .select()
+    .from(devices)
+    .where(and(eq(devices.proxyMode, 'customProxy'), eq(devices.proxyId, proxyId)))
+    .all()
+    .map(toDevice);
+}
+
+// 广度优先收集所有直接或间接依赖指定跳板机或自定义代理的下游设备 ID（不含起始跳板机自身）
+export function getDownstreamDeviceIds(source: {
+  jumpDeviceId?: string;
+  proxyId?: string;
+}): string[] {
+  const all = getAllDevices();
+  const byJump = new Map<string, string[]>();
+  const queue: string[] = [];
+  const visited = new Set<string>();
+
+  for (const device of all) {
+    if (device.proxyMode === 'jumpDevice' && device.jumpDeviceId) {
+      const list = byJump.get(device.jumpDeviceId) ?? [];
+      list.push(device.id);
+      byJump.set(device.jumpDeviceId, list);
+    }
+  }
+
+  if (source.proxyId) {
+    for (const device of all) {
+      if (device.proxyMode === 'customProxy' && device.proxyId === source.proxyId) {
+        if (!visited.has(device.id)) {
+          visited.add(device.id);
+          queue.push(device.id);
+        }
+      }
+    }
+  }
+
+  if (source.jumpDeviceId) {
+    for (const childId of byJump.get(source.jumpDeviceId) ?? []) {
+      if (!visited.has(childId)) {
+        visited.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    for (const nextId of byJump.get(current) ?? []) {
+      if (!visited.has(nextId)) {
+        visited.add(nextId);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  return [...visited];
+}
+
+export interface CreateProxyInput {
+  id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  passwordEnc?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateProxyPatch {
+  name?: string;
+  type?: ProxyType;
+  host?: string;
+  port?: number;
+  username?: string | null;
+  passwordEnc?: string | null;
+}
+
+export function createProxy(input: CreateProxyInput): void {
+  const orm = getOrmDb();
+  orm
+    .insert(proxies)
+    .values({
+      id: input.id,
+      name: input.name,
+      type: input.type,
+      host: input.host,
+      port: input.port,
+      username: input.username ?? null,
+      passwordEnc: input.passwordEnc ?? null,
+      createdAt: input.createdAt,
+      updatedAt: input.updatedAt,
+    })
+    .run();
+}
+
+export function getProxyById(id: string): CustomProxy | null {
+  const orm = getOrmDb();
+  const row = orm.select().from(proxies).where(eq(proxies.id, id)).get();
+  return row ? toProxy(row) : null;
+}
+
+export function getProxyRecordById(id: string): CustomProxyRecord | null {
+  const orm = getOrmDb();
+  const row = orm.select().from(proxies).where(eq(proxies.id, id)).get();
+  return row ? toProxyRecord(row) : null;
+}
+
+export function getAllProxies(): CustomProxy[] {
+  const orm = getOrmDb();
+  return orm.select().from(proxies).orderBy(asc(proxies.createdAt)).all().map(toProxy);
+}
+
+export function updateProxy(id: string, updates: UpdateProxyPatch): void {
+  const orm = getOrmDb();
+  const setValues: Partial<typeof proxies.$inferInsert> = {
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (updates.name !== undefined) setValues.name = updates.name;
+  if (updates.type !== undefined) setValues.type = updates.type;
+  if (updates.host !== undefined) setValues.host = updates.host;
+  if (updates.port !== undefined) setValues.port = updates.port;
+  if (updates.username !== undefined) setValues.username = updates.username || null;
+  if (updates.passwordEnc !== undefined) setValues.passwordEnc = updates.passwordEnc || null;
+
+  orm.update(proxies).set(setValues).where(eq(proxies.id, id)).run();
+}
+
+export function deleteProxy(id: string): void {
+  const orm = getOrmDb();
+  orm.delete(proxies).where(eq(proxies.id, id)).run();
 }
 
 export function getDeviceTreeOrder(deviceId: string): DeviceTreeOrderRecord {

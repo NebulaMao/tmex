@@ -9,4 +9,8 @@ export {
 } from './device-management-panel';
 export { DeviceCard, type DeviceCardProps } from './device-card';
 export { DeviceDialog, type DeviceDialogProps } from './device-dialog';
-export { OPEN_ADD_DEVICE_EVENT } from './events';
+export {
+  ProxyManagerDialog,
+  type ProxyManagerDialogProps,
+} from './proxy-manager-dialog';
+export { OPEN_ADD_DEVICE_EVENT, OPEN_MANAGE_PROXIES_EVENT } from './events';

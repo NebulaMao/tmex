@@ -11,6 +11,7 @@ export type SettingsNamespace =
   | 'telegram'
   | 'weixin'
   | 'devices'
+  | 'proxies'
   | 'tree-order';
 
 type SettingsBroadcaster = (namespace: SettingsNamespace) => void;

@@ -5,6 +5,30 @@ export function classifySshError(error: Error): {
 } {
   const msg = error.message.toLowerCase();
 
+  if (msg.includes('proxy_auth_failed')) {
+    return {
+      type: 'proxy_auth_failed',
+      messageKey: 'sshError.proxyAuthFailed',
+    };
+  }
+  if (msg.includes('proxy_timeout')) {
+    return {
+      type: 'proxy_timeout',
+      messageKey: 'sshError.proxyTimeout',
+    };
+  }
+  if (msg.includes('proxy_connect_failed') || msg.includes('proxy_not_found')) {
+    return {
+      type: 'proxy_connect_failed',
+      messageKey: 'sshError.proxyConnectFailed',
+    };
+  }
+  if (msg.includes('jump_host_failed') || msg.includes('jump_device_')) {
+    return {
+      type: 'jump_host_failed',
+      messageKey: 'sshError.jumpHostFailed',
+    };
+  }
   if (msg.includes('ssh_config_ref_not_supported')) {
     return {
       type: 'ssh_config_ref_not_supported',
